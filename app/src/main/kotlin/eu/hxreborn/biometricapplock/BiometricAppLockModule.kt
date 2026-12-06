@@ -77,12 +77,11 @@ class BiometricAppLockModule : XposedModule() {
     override fun onHotReloaded(param: HotReloadedParam) {
         module = this
         Logger.info("hot reload unhooking old=${param.oldHookHandles.size}")
-        param.oldHookHandles.forEach { runCatching { it.unhook() } }
-        val classLoader = param.savedInstanceState as? ClassLoader
-        if (classLoader == null) {
-            Logger.error("hot reload aborted, system_server classLoader unavailable")
-            return
-        }
+        val classLoader =
+            checkNotNull(param.savedInstanceState as? ClassLoader) {
+                "hot reload aborted, system_server classLoader unavailable"
+            }
+        super.onHotReloaded(param)
         systemServerClassLoader = classLoader
         installSystemServerHooks(classLoader, reloaded = true)
     }
