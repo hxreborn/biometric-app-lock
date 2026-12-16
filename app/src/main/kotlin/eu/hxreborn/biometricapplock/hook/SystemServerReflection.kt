@@ -323,14 +323,15 @@ internal class TaskLookup(
             listOf("getTopNonFinishingActivity", "getTopActivity", "topRunningActivity"),
         ) { method ->
             when (method.name) {
-                "getTopNonFinishingActivity" ->
+                "getTopNonFinishingActivity" -> {
                     method.parameterCount == 0 ||
                         (
                             method.parameterCount == 1 &&
                                 method.parameterTypes[0] == Boolean::class.javaPrimitiveType
                         )
+                }
 
-                "getTopActivity" ->
+                "getTopActivity" -> {
                     (
                         method.parameterCount == 2 &&
                             method.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
@@ -340,10 +341,15 @@ internal class TaskLookup(
                             method.parameterCount == 1 &&
                                 method.parameterTypes[0] == Boolean::class.javaPrimitiveType
                         )
+                }
 
-                "topRunningActivity" -> method.parameterCount == 0
+                "topRunningActivity" -> {
+                    method.parameterCount == 0
+                }
 
-                else -> false
+                else -> {
+                    false
+                }
             }
         }
 
