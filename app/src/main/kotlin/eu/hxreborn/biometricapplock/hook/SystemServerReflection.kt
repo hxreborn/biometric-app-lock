@@ -255,14 +255,21 @@ internal class SystemServerReflection(
         val className = component?.className
         val task = runCatching { activityGetTask?.invoke(topResumedActivityRecord) }.getOrNull()
         val taskId = task?.let { taskLookup?.taskIdOf(it) }
+        val activityIntent =
+            runCatching {
+                activityIntentField?.get(topResumedActivityRecord) as? Intent
+            }.getOrNull()?.takeIf { it.matchesPackage(pkg) }
+        val taskIntent =
+            task?.let { taskLookup?.intentOf(it) }?.takeIf { it.matchesPackage(pkg) }
         val intent =
-            task?.let { taskLookup?.intentOf(it) }
-                ?: runCatching {
-                    activityIntentField?.get(topResumedActivityRecord) as? Intent
-                }.getOrNull()
+            activityIntent
+                ?: taskIntent
                 ?: component?.let { Intent().apply { this.component = it } }
         return TopActivityInfo(pkg, userId, className, intent, taskId)
     }
+
+    private fun Intent.matchesPackage(pkg: String): Boolean =
+        (component?.packageName ?: `package`) == pkg
 
     fun findTopResumedPackageKey(activityTaskManagerService: Any): String? {
         val info = findTopResumedActivity(activityTaskManagerService) ?: return null

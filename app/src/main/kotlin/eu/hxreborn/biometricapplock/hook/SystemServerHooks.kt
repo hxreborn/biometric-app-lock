@@ -457,6 +457,7 @@ private fun XposedModule.hookTaskRemoved(classLoader: ClassLoader): Boolean =
                 val taskId = taskIdField.getInt(task)
                 // always evicts the dead taskId so the cache can't go stale or grow unbounded
                 val cached = taskCache.remove(taskId)
+                discardTokensForTask(taskId)
                 if (!shouldRelockOnTaskRemoved()) return@runCatching
                 // the cache misses tasks that never passed the recents hook, so read the task
                 val entry = cached ?: taskEntryFromTask(task) ?: return@runCatching

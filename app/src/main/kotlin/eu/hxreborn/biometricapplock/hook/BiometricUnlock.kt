@@ -214,6 +214,14 @@ internal fun resumeOriginalLaunch(auth: PendingAuth) {
     val original = auth.launch ?: return
     val launch =
         Intent(original).apply {
+            if (auth.existingTaskReplay) {
+                removeFlags(
+                    Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                        Intent.FLAG_ACTIVITY_NEW_DOCUMENT,
+                )
+            }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             // the replay runs as the system uid, so without this documented hint the installer
             // would stack an unknown-sources warning in front of its dialog
@@ -305,7 +313,7 @@ internal fun postAuthLaunch(
     val handler = reflection.handlerField.get(activityTaskManagerService) as Handler
     val context = reflection.contextField.get(activityTaskManagerService) as Context
 
-    val token = createToken(entry.packageName, entry.userId)
+    val token = createToken(entry.packageName, entry.userId, taskId = entry.taskId)
     val intent =
         buildAuthIntent(
             entry.packageName,
@@ -330,11 +338,20 @@ internal fun postAuthLaunch(
                         Int::class.javaPrimitiveType,
                     ).invoke(context, userHandle, 0) as Context
             val launcherIntent =
-                userContext.packageManager.getLaunchIntentForPackage(
-                    entry.packageName,
-                ) ?: entry.intent
-            if (launcherIntent != null) {
-                stashLaunch(token, launcherIntent)
+                userContext.packageManager.getLaunchIntentForPackage(entry.packageName)
+            val fallbackIntent =
+                if (launcherIntent == null) {
+                    entry.intent?.takeIf {
+                        (it.component?.packageName ?: it.`package`) == entry.packageName
+                    } ?: entry.topActivity?.let {
+                        Intent().apply { component = ComponentName(entry.packageName, it) }
+                    }
+                } else {
+                    null
+                }
+            val resumeIntent = launcherIntent ?: fallbackIntent
+            if (resumeIntent != null) {
+                stashLaunch(token, resumeIntent, existingTaskReplay = launcherIntent == null)
             }
         }.onFailure {
             Logger.warn("failed to stash launcher intent: ${it.message}")

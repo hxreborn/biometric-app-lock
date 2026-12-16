@@ -13,6 +13,8 @@ internal class PendingAuth(
     val userId: Int,
     val callingUid: Int,
     val launch: Intent?,
+    val existingTaskReplay: Boolean = false,
+    val taskId: Int? = null,
 )
 
 private val pending = ConcurrentHashMap<String, PendingAuth>()
@@ -21,17 +23,26 @@ internal fun createToken(
     packageName: String,
     userId: Int = 0,
     callingUid: Int = -1,
+    taskId: Int? = null,
 ): String {
     removeExpiredTokens()
     val token = UUID.randomUUID().toString()
     pending[token] =
-        PendingAuth(SystemClock.elapsedRealtime(), packageName, userId, callingUid, null)
+        PendingAuth(
+            SystemClock.elapsedRealtime(),
+            packageName,
+            userId,
+            callingUid,
+            null,
+            taskId = taskId,
+        )
     return token
 }
 
 internal fun stashLaunch(
     token: String,
     intent: Intent,
+    existingTaskReplay: Boolean = false,
 ) {
     pending.computeIfPresent(token) { _, current ->
         PendingAuth(
@@ -40,12 +51,18 @@ internal fun stashLaunch(
             current.userId,
             current.callingUid,
             Intent(intent),
+            existingTaskReplay,
+            current.taskId,
         )
     }
 }
 
 internal fun discardToken(token: String) {
     pending.remove(token)
+}
+
+internal fun discardTokensForTask(taskId: Int) {
+    pending.entries.removeIf { it.value.taskId == taskId }
 }
 
 // removes the token and returns its entry when still valid, else null

@@ -221,12 +221,16 @@ internal fun relockOtherPackages(
     if (keepPkg == BiometricAuthActivity.MODULE_PACKAGE) return
     val now = SystemClock.elapsedRealtime()
     val keepKey = keepPkg?.let { packageKey(it, userId) }
+    var changed = false
     unlockedMap.entries.removeIf { (key, _) ->
         if (key == keepKey) return@removeIf false
         val pkg = key.substringBeforeLast(':')
         val uid = key.substringAfterLast(':').toIntOrNull() ?: 0
-        shouldRelockOnTransition(pkg, uid, now)
+        val due = shouldRelockOnTransition(pkg, uid, now)
+        if (due) changed = true
+        due
     }
+    if (changed) refreshSecureSurfaces()
 }
 
 // relocks every unlocked package whose delay elapsed and reports how many got dropped
@@ -240,6 +244,7 @@ internal fun relockElapsedUnlocks(): Int {
         if (due) relocked++
         due
     }
+    if (relocked > 0) refreshSecureSurfaces()
     return relocked
 }
 
