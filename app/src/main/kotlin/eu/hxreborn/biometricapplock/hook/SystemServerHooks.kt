@@ -594,9 +594,18 @@ private fun gateTopResumedIfLocked(
     val userId = top.userId
     if (!isUnlocked(pkg, userId) && !isActivityExempt(pkg, userId, top.className, null)) {
         Logger.info("gating top resumed on $source pkg=$pkg user=$userId class=${top.className}")
+        val cached = top.taskId?.let { taskCache[it] }
+        val entry =
+            TaskEntry(
+                packageName = pkg,
+                userId = userId,
+                topActivity = top.className ?: cached?.topActivity,
+                intent = top.intent ?: cached?.intent,
+                taskId = top.taskId ?: cached?.taskId,
+            )
         postAuthLaunch(
             activityTaskManagerService,
-            TaskEntry(pkg, userId, topActivity = top.className),
+            entry,
             forceOpaque = true,
         )
     }

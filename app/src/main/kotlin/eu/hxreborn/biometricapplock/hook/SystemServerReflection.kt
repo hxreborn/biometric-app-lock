@@ -82,13 +82,15 @@ internal fun Class<*>.findMethodInHierarchy(
     names: List<String>,
     filter: (Method) -> Boolean = { true },
 ): Method? {
-    var curr: Class<*>? = this
-    while (curr != null && curr != Any::class.java) {
-        val matches = curr.declaredMethods.filter { it.name in names && filter(it) }
-        matches.minByOrNull { it.parameterCount }?.let {
-            return it.apply { isAccessible = true }
+    for (name in names) {
+        var curr: Class<*>? = this
+        while (curr != null && curr != Any::class.java) {
+            val matches = curr.declaredMethods.filter { it.name == name && filter(it) }
+            matches.minByOrNull { it.parameterCount }?.let {
+                return it.apply { isAccessible = true }
+            }
+            curr = curr.superclass
         }
-        curr = curr.superclass
     }
     return null
 }
@@ -222,11 +224,21 @@ internal class SystemServerReflection(
     private val activityComponentField: Field? by lazy {
         getTopResumedActivity.returnType.optionalField("mActivityComponent")
     }
+    private val activityIntentField: Field? by lazy {
+        getTopResumedActivity.returnType.optionalField("intent")
+    }
+    private val activityGetTask: Method? by lazy {
+        getTopResumedActivity.returnType.findMethodInHierarchy(listOf("getTask")) {
+            it.parameterCount == 0
+        }
+    }
 
     data class TopActivityInfo(
         val packageName: String,
         val userId: Int,
         val className: String?,
+        val intent: Intent? = null,
+        val taskId: Int? = null,
     )
 
     fun findTopResumedActivity(activityTaskManagerService: Any): TopActivityInfo? {
@@ -241,7 +253,15 @@ internal class SystemServerReflection(
                 ?: return null
         val userId = userIdFieldTop.get(topResumedActivityRecord) as? Int ?: 0
         val className = component?.className
-        return TopActivityInfo(pkg, userId, className)
+        val task = runCatching { activityGetTask?.invoke(topResumedActivityRecord) }.getOrNull()
+        val taskId = task?.let { taskLookup?.taskIdOf(it) }
+        val intent =
+            task?.let { taskLookup?.intentOf(it) }
+                ?: runCatching {
+                    activityIntentField?.get(topResumedActivityRecord) as? Intent
+                }.getOrNull()
+                ?: component?.let { Intent().apply { this.component = it } }
+        return TopActivityInfo(pkg, userId, className, intent, taskId)
     }
 
     fun findTopResumedPackageKey(activityTaskManagerService: Any): String? {
@@ -262,6 +282,13 @@ internal class TaskLookup(
         runCatching { cl.loadClass("com.android.server.wm.RootWindowContainer") }.getOrNull()
 
     val userIdField: Field? = taskClass.optionalField("mUserId")
+    private val taskIdField: Field? = taskClass.optionalField("mTaskId")
+    private val getTaskIdMethod: Method? =
+        if (taskIdField == null) {
+            taskClass.findMethodInHierarchy(listOf("getTaskId")) { it.parameterCount == 0 }
+        } else {
+            null
+        }
 
     // three independent ways to read the package off a Task, any one surviving is enough
     private val realActivityField: Field? = taskClass.optionalField("realActivity")
@@ -286,10 +313,38 @@ internal class TaskLookup(
 
     fun realActivityOf(task: Any): ComponentName? = realActivityField?.get(task) as? ComponentName
 
+    fun taskIdOf(task: Any): Int? {
+        runCatching { taskIdField?.getInt(task) }.getOrNull()?.let { return it }
+        return runCatching { getTaskIdMethod?.invoke(task) as? Int }.getOrNull()
+    }
+
     private val getTopActivityMethod: Method? =
-        taskClass.findMethodInHierarchy(listOf("getTopMostActivity", "getTopActivity")) {
-            it.parameterCount == 0 ||
-                (it.parameterCount == 1 && it.parameterTypes[0] == Boolean::class.javaPrimitiveType)
+        taskClass.findMethodInHierarchy(
+            listOf("getTopNonFinishingActivity", "getTopActivity", "topRunningActivity"),
+        ) { method ->
+            when (method.name) {
+                "getTopNonFinishingActivity" ->
+                    method.parameterCount == 0 ||
+                        (
+                            method.parameterCount == 1 &&
+                                method.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                        )
+
+                "getTopActivity" ->
+                    (
+                        method.parameterCount == 2 &&
+                            method.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
+                            method.parameterTypes[1] == Boolean::class.javaPrimitiveType
+                    ) ||
+                        (
+                            method.parameterCount == 1 &&
+                                method.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                        )
+
+                "topRunningActivity" -> method.parameterCount == 0
+
+                else -> false
+            }
         }
 
     private val activityRecordComponentField: Field? =
@@ -301,14 +356,26 @@ internal class TaskLookup(
         val record =
             runCatching {
                 val m = getTopActivityMethod ?: return@runCatching null
-                if (m.parameterCount == 0) {
-                    m.invoke(task)
-                } else if (m.parameterCount == 1 &&
-                    m.parameterTypes[0] == Boolean::class.javaPrimitiveType
-                ) {
-                    m.invoke(task, true)
-                } else {
-                    null
+                when {
+                    m.parameterCount == 0 -> {
+                        m.invoke(task)
+                    }
+
+                    m.name == "getTopNonFinishingActivity" && m.parameterCount == 1 -> {
+                        m.invoke(task, true)
+                    }
+
+                    m.name == "getTopActivity" && m.parameterCount == 2 -> {
+                        m.invoke(task, false, true)
+                    }
+
+                    m.name == "getTopActivity" && m.parameterCount == 1 -> {
+                        m.invoke(task, false)
+                    }
+
+                    else -> {
+                        null
+                    }
                 }
             }.getOrNull() ?: return null
         return activityRecordComponentField?.get(record) as? ComponentName
