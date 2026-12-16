@@ -218,8 +218,7 @@ internal fun resumeOriginalLaunch(auth: PendingAuth) {
                 removeFlags(
                     Intent.FLAG_ACTIVITY_CLEAR_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
-                        Intent.FLAG_ACTIVITY_NEW_DOCUMENT,
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
                 )
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -287,14 +286,33 @@ private const val AUTH_POST_DEDUPE_MS = 250L
 private var lastAuthPostKey: String? = null
 
 @Volatile
+private var lastAuthPostTaskId: Int? = null
+
+@Volatile
 private var lastAuthPostAt = 0L
 
-private fun claimAuthPost(key: String): Boolean {
+private fun claimAuthPost(
+    key: String,
+    taskId: Int? = null,
+): Boolean {
     val now = SystemClock.elapsedRealtime()
-    if (key == lastAuthPostKey && now - lastAuthPostAt < AUTH_POST_DEDUPE_MS) return false
+    val sameTask =
+        taskId == null || lastAuthPostTaskId == null || taskId == lastAuthPostTaskId
+    if (key == lastAuthPostKey && sameTask && now - lastAuthPostAt < AUTH_POST_DEDUPE_MS) {
+        return false
+    }
     lastAuthPostKey = key
+    lastAuthPostTaskId = taskId
     lastAuthPostAt = now
     return true
+}
+
+internal fun clearAuthPostDedupe(taskId: Int) {
+    if (lastAuthPostTaskId == taskId) {
+        lastAuthPostKey = null
+        lastAuthPostTaskId = null
+        lastAuthPostAt = 0L
+    }
 }
 
 /**
@@ -308,7 +326,7 @@ internal fun postAuthLaunch(
     entry: TaskEntry,
     forceOpaque: Boolean = false,
 ) {
-    if (!claimAuthPost("${entry.packageName}:${entry.userId}")) return
+    if (!claimAuthPost("${entry.packageName}:${entry.userId}", entry.taskId)) return
     val reflection = reflection ?: return
     val handler = reflection.handlerField.get(activityTaskManagerService) as Handler
     val context = reflection.contextField.get(activityTaskManagerService) as Context

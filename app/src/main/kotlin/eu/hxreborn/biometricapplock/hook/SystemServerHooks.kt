@@ -288,19 +288,33 @@ private fun taskEntryFromTask(
     taskId: Int? = null,
 ): TaskEntry? {
     val lookup = reflection?.taskLookup ?: return null
-    val pkg = lookup.packageOf(task) ?: return null
-    val userId = runCatching { lookup.userIdField?.getInt(task) }.getOrNull() ?: 0
-    if ("$pkg:$userId" !in lockedPackages) return null
     val cached = taskId?.let { taskCache[it] }
-    val realActivity = lookup.realActivityOf(task)
     val topComponent = lookup.topActivityOf(task)
-    val taskIntent = lookup.intentOf(task)
+    val pkg =
+        topComponent?.packageName
+            ?: cached?.packageName
+            ?: lookup.packageOf(task)
+            ?: return null
+    val userId =
+        if (cached != null && cached.packageName == pkg) {
+            cached.userId
+        } else {
+            runCatching { lookup.userIdField?.getInt(task) }.getOrNull() ?: 0
+        }
+    if ("$pkg:$userId" !in lockedPackages) return null
+    val realActivity = lookup.realActivityOf(task)?.takeIf { it.packageName == pkg }
+    val cachedForPkg = cached?.takeIf { it.packageName == pkg }
+    val taskIntent =
+        lookup.intentOf(task)?.takeIf { (it.component?.packageName ?: it.`package`) == pkg }
+    val fallbackIntent =
+        topComponent?.takeIf { it.packageName == pkg }?.let { Intent().apply { component = it } }
     return TaskEntry(
         packageName = pkg,
         userId = userId,
-        topActivity = topComponent?.className ?: cached?.topActivity ?: realActivity?.className,
-        intent = taskIntent ?: cached?.intent,
-        taskId = taskId ?: cached?.taskId,
+        topActivity =
+            topComponent?.className ?: cachedForPkg?.topActivity ?: realActivity?.className,
+        intent = taskIntent ?: cachedForPkg?.intent ?: fallbackIntent,
+        taskId = taskId ?: cachedForPkg?.taskId,
     )
 }
 
@@ -458,6 +472,7 @@ private fun XposedModule.hookTaskRemoved(classLoader: ClassLoader): Boolean =
                 // always evicts the dead taskId so the cache can't go stale or grow unbounded
                 val cached = taskCache.remove(taskId)
                 discardTokensForTask(taskId)
+                clearAuthPostDedupe(taskId)
                 if (!shouldRelockOnTaskRemoved()) return@runCatching
                 // the cache misses tasks that never passed the recents hook, so read the task
                 val entry = cached ?: taskEntryFromTask(task) ?: return@runCatching
