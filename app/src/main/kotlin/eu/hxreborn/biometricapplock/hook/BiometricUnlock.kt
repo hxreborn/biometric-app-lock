@@ -204,16 +204,20 @@ internal fun rewriteLaunch(
  * PackageManager can see the module. Sending the launch home keeps the locked app shut, since
  * ActivityStarter has no way to cancel a start and letting it run would open the app unauthenticated.
  */
-internal fun blockLaunch(
-    interceptor: Any,
-    packageName: String,
-): Boolean {
+internal fun redirectToHome(interceptor: Any): Boolean {
     val home =
         Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-    val blocked = runCatching { rewriteLaunch(interceptor, home) }.isSuccess
+    return runCatching { rewriteLaunch(interceptor, home) }.isSuccess
+}
+
+internal fun blockLaunch(
+    interceptor: Any,
+    packageName: String,
+): Boolean {
+    val blocked = redirectToHome(interceptor)
     if (blocked) {
         Logger.warn("blocked pkg=$packageName, prompt unresolvable, sent home")
     } else {

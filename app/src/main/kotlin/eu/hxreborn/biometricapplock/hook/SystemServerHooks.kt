@@ -240,8 +240,9 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
                 ) {
                     return@intercept true
                 }
+                val redirected = redirectToHome(chain.thisObject)
                 resumeOriginalLaunch(auth)
-                return@intercept true
+                return@intercept redirected
             }
             val staleResumeSignal =
                 packageName == BiometricAuthActivity.MODULE_PACKAGE &&
@@ -293,37 +294,53 @@ private fun XposedModule.hookActivityLaunched(classLoader: ClassLoader): Boolean
         Logger.info("hooked onActivityLaunched args=${method.parameterCount}")
     }.onFailure { Logger.error("hookActivityLaunched failed: ${it.message}", it) }.isSuccess
 
-// reads the task itself, only locked packages produce an entry
+// reads the task itself, falling back to locked cached/root task if top activity is unrestricted
 private fun taskEntryFromTask(
     task: Any,
     taskId: Int? = null,
 ): TaskEntry? {
     val lookup = reflection?.taskLookup ?: return null
     val cached = taskId?.let { taskCache[it] }
+    val taskUserId = runCatching { lookup.userIdField?.getInt(task) }.getOrNull() ?: 0
     val topComponent = lookup.topActivityOf(task)
-    val pkg =
-        topComponent?.packageName
-            ?: cached?.packageName
-            ?: lookup.packageOf(task)
-            ?: return null
-    val userId =
-        if (cached != null && cached.packageName == pkg) {
-            cached.userId
-        } else {
-            runCatching { lookup.userIdField?.getInt(task) }.getOrNull() ?: 0
+    val topPkg = topComponent?.packageName
+    val topLocked = topPkg != null && "$topPkg:$taskUserId" in lockedPackages
+    val cachedLocked = cached != null && "${cached.packageName}:${cached.userId}" in lockedPackages
+    val rootPkg = lookup.packageOf(task)
+    val rootLocked = rootPkg != null && "$rootPkg:$taskUserId" in lockedPackages
+    val pkg: String
+    val userId: Int
+    when {
+        topLocked -> {
+            pkg = topPkg
+            userId = if (cached != null && cached.packageName == pkg) cached.userId else taskUserId
         }
-    if ("$pkg:$userId" !in lockedPackages) return null
+
+        cachedLocked -> {
+            pkg = cached.packageName
+            userId = cached.userId
+        }
+
+        rootLocked -> {
+            pkg = rootPkg
+            userId = taskUserId
+        }
+
+        else -> {
+            return null
+        }
+    }
     val realActivity = lookup.realActivityOf(task)?.takeIf { it.packageName == pkg }
     val cachedForPkg = cached?.takeIf { it.packageName == pkg }
     val taskIntent =
         lookup.intentOf(task)?.takeIf { (it.component?.packageName ?: it.`package`) == pkg }
-    val fallbackIntent =
-        topComponent?.takeIf { it.packageName == pkg }?.let { Intent().apply { component = it } }
+    val topForPkg = topComponent?.takeIf { it.packageName == pkg }
+    val fallbackIntent = topForPkg?.let { Intent().apply { component = it } }
     return TaskEntry(
         packageName = pkg,
         userId = userId,
         topActivity =
-            topComponent?.className ?: cachedForPkg?.topActivity ?: realActivity?.className,
+            topForPkg?.className ?: cachedForPkg?.topActivity ?: realActivity?.className,
         intent = taskIntent ?: cachedForPkg?.intent ?: fallbackIntent,
         taskId = taskId ?: cachedForPkg?.taskId,
     )
