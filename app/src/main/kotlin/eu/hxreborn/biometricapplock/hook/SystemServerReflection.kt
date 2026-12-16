@@ -388,7 +388,10 @@ internal class TaskLookup(
             it.parameterCount == 0
         }
 
-    fun activitiesOf(task: Any): List<TaskActivity>? {
+    fun activitiesOf(
+        task: Any,
+        includeFinishing: Boolean = false,
+    ): List<TaskActivity>? {
         val method = forAllActivitiesMethod ?: return null
         val taskUserId = runCatching { userIdField?.getInt(task) }.getOrNull() ?: 0
         val list = mutableListOf<TaskActivity>()
@@ -396,10 +399,12 @@ internal class TaskLookup(
             runCatching {
                 val consumer =
                     Consumer<Any> { record ->
-                        val finishing =
-                            runCatching { activityRecordFinishingField?.getBoolean(record) }
-                                .getOrNull() == true
-                        if (finishing) return@Consumer
+                        if (!includeFinishing) {
+                            val finishing =
+                                runCatching { activityRecordFinishingField?.getBoolean(record) }
+                                    .getOrNull() == true
+                            if (finishing) return@Consumer
+                        }
                         val comp =
                             activityRecordComponentField?.get(record) as? ComponentName
                                 ?: return@Consumer

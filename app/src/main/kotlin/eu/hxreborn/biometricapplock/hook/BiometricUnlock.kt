@@ -57,7 +57,7 @@ internal fun resolveAuthToken(
         grantSystemHandler(entry.launch?.action)
     } else {
         addUnlocked(target, entry.userId)
-        replayPendingPin(target, entry.userId)
+        replayPendingPin(target, entry.userId, entry.taskId)
     }
     Logger.info("unlocked pkg=$target user=${entry.userId}")
     return entry
@@ -96,13 +96,18 @@ private fun isLiveTaskMatching(
 private fun replayPendingPin(
     pkg: String,
     userId: Int,
+    approvedTaskId: Int? = null,
 ) {
-    val taskId = consumePendingPin(pkg, userId) ?: return
+    val taskId = consumePendingPin(pkg, userId, approvedTaskId) ?: return
     val reflection = reflection ?: return
     val atms = atmsRef ?: return
     val startSystemLockTaskMode = reflection.startSystemLockTaskMode ?: return
     val handler = reflection.handlerField.get(atms) as? Handler ?: return
     handler.post {
+        if (!isLiveTaskMatching(atms, taskId, pkg, userId)) {
+            Logger.warn("skipped stale pin replay pkg=$pkg user=$userId taskId=$taskId")
+            return@post
+        }
         runCatching { startSystemLockTaskMode.invoke(atms, taskId) }
             .onSuccess { Logger.info("replayed pin pkg=$pkg user=$userId taskId=$taskId") }
             .onFailure { Logger.warn("pin replay failed pkg=$pkg taskId=$taskId: ${it.message}") }
@@ -210,13 +215,16 @@ internal fun rewriteLaunch(
  * PackageManager can see the module. Sending the launch home keeps the locked app shut, since
  * ActivityStarter has no way to cancel a start and letting it run would open the app unauthenticated.
  */
-internal fun redirectToHome(interceptor: Any): Boolean {
+internal fun redirectToHome(
+    interceptor: Any,
+    userId: Int? = null,
+): Boolean {
     val home =
         Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-    return runCatching { rewriteLaunch(interceptor, home) }.isSuccess
+    return runCatching { rewriteLaunch(interceptor, home, resumeUserId = userId) }.isSuccess
 }
 
 internal fun blockLaunch(

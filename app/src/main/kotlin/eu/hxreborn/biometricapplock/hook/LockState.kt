@@ -187,12 +187,18 @@ internal fun stashPendingPin(
     pendingPin = PendingPin(packageKey(pkg, userId), taskId, SystemClock.elapsedRealtime())
 }
 
+internal fun clearPendingPinForTask(taskId: Int) {
+    if (pendingPin?.taskId == taskId) pendingPin = null
+}
+
 internal fun consumePendingPin(
     pkg: String,
     userId: Int,
+    taskId: Int? = null,
 ): Int? {
     val pin = pendingPin ?: return null
     if (pin.key != packageKey(pkg, userId)) return null
+    if (taskId != null && pin.taskId != taskId) return null
     pendingPin = null
     if (SystemClock.elapsedRealtime() - pin.requestedAt > PENDING_PIN_TTL_MS) return null
     return pin.taskId

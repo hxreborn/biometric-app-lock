@@ -240,7 +240,7 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
                 ) {
                     return@intercept true
                 }
-                val redirected = redirectToHome(chain.thisObject)
+                val redirected = redirectToHome(chain.thisObject, userId)
                 resumeOriginalLaunch(auth)
                 return@intercept redirected
             }
@@ -519,35 +519,41 @@ private fun XposedModule.hookTaskRemoved(classLoader: ClassLoader): Boolean =
                 .getDeclaredField("mTaskId")
                 .apply { isAccessible = true }
         hook(method).intercept { chain ->
+            val task = chain.args.getOrNull(0)
+            // collect all task subjects before cleanUpRemovedTask finishes or detaches activities
+            val preRemovalKeys = mutableSetOf<String>()
+            if (task != null) {
+                runCatching {
+                    reflection?.taskLookup?.let { lookup ->
+                        val taskUserId =
+                            runCatching { lookup.userIdField?.getInt(task) }.getOrNull() ?: 0
+                        lookup.activitiesOf(task, includeFinishing = true)?.forEach {
+                            preRemovalKeys.add("${it.packageName}:${it.userId}")
+                        }
+                        lookup.topActivityOf(task)?.packageName?.let {
+                            preRemovalKeys.add("$it:$taskUserId")
+                        }
+                        lookup.packageOf(task)?.let {
+                            preRemovalKeys.add("$it:$taskUserId")
+                        }
+                    }
+                }
+            }
             val result = chain.proceed()
             // runs after proceed since mGlobalLock is held in here
             runCatching {
-                val task = chain.args.getOrNull(0) ?: return@runCatching
+                if (task == null) return@runCatching
                 val taskId = taskIdField.getInt(task)
                 // always evicts the dead taskId so the cache can't go stale or grow unbounded
                 val cached = taskCache.remove(taskId)
                 discardTokensForTask(taskId)
+                clearPendingPinForTask(taskId)
                 clearAuthPostDedupe(taskId)
                 if (!shouldRelockOnTaskRemoved()) return@runCatching
-                // collect all affected lock subjects independently of single-prompt selection
-                val keys = mutableSetOf<String>()
-                cached?.let { keys.add("${it.packageName}:${it.userId}") }
-                reflection?.taskLookup?.let { lookup ->
-                    val taskUserId =
-                        runCatching { lookup.userIdField?.getInt(task) }.getOrNull() ?: 0
-                    lookup.activitiesOf(task)?.forEach {
-                        keys.add("${it.packageName}:${it.userId}")
-                    }
-                    lookup.topActivityOf(task)?.packageName?.let {
-                        keys.add("$it:$taskUserId")
-                    }
-                    lookup.packageOf(task)?.let {
-                        keys.add("$it:$taskUserId")
-                    }
-                }
-                if (keys.isEmpty()) return@runCatching
-                removeFromUnlocked(keys)
-                Logger.debug { "task removed relock keys=$keys taskId=$taskId" }
+                cached?.let { preRemovalKeys.add("${it.packageName}:${it.userId}") }
+                if (preRemovalKeys.isEmpty()) return@runCatching
+                removeFromUnlocked(preRemovalKeys)
+                Logger.debug { "task removed relock keys=$preRemovalKeys taskId=$taskId" }
             }
             result
         }
