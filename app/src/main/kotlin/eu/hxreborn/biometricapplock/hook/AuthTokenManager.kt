@@ -41,7 +41,7 @@ internal fun createToken(
 
 internal fun stashLaunch(
     token: String,
-    intent: Intent,
+    intent: Intent?,
     existingTaskReplay: Boolean = false,
 ) {
     pending.computeIfPresent(token) { _, current ->
@@ -50,7 +50,7 @@ internal fun stashLaunch(
             current.packageName,
             current.userId,
             current.callingUid,
-            Intent(intent),
+            intent?.let { Intent(it) },
             existingTaskReplay,
             current.taskId,
         )

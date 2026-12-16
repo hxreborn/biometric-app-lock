@@ -211,25 +211,41 @@ internal fun resumeOriginalLaunch(auth: PendingAuth) {
     val atms = atmsRef ?: return
     val handler = reflection.handlerField.get(atms) as? Handler ?: return
     val context = reflection.contextField.get(atms) as? Context ?: return
-    val original = auth.launch ?: return
+    val taskId = if (auth.existingTaskReplay) auth.taskId else null
+    val startFromRecents = reflection.startActivityFromRecents
+    val original = auth.launch
+    if (taskId == null && original == null) return
     val launch =
-        Intent(original).apply {
-            if (auth.existingTaskReplay) {
-                removeFlags(
-                    Intent.FLAG_ACTIVITY_CLEAR_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
-                )
-            }
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            // the replay runs as the system uid, so without this documented hint the installer
-            // would stack an unknown-sources warning in front of its dialog
-            if (isSystemHandler(auth.packageName)) {
-                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+        original?.let {
+            Intent(it).apply {
+                if (auth.existingTaskReplay) {
+                    removeFlags(
+                        Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
+                    )
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // the replay runs as the system uid, so without this documented hint the installer
+                // would stack an unknown-sources warning in front of its dialog
+                if (isSystemHandler(auth.packageName)) {
+                    putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                }
             }
         }
     val userHandle = reflection.userHandleOf.invoke(null, auth.userId)
     handler.post {
+        if (taskId != null && startFromRecents != null) {
+            val resumed =
+                runCatching {
+                    val rc = startFromRecents.invoke(atms, taskId, null) as? Int ?: -1
+                    rc >= 0
+                }.onFailure {
+                    Logger.warn("task resume failed taskId=$taskId: ${it.message}")
+                }.getOrDefault(false)
+            if (resumed) return@post
+        }
+        if (launch == null) return@post
         regrantUriPermissions(auth, launch)
         runCatching {
             reflection.startActivityAsUser.invoke(context, launch, userHandle)
@@ -368,8 +384,9 @@ internal fun postAuthLaunch(
                     null
                 }
             val resumeIntent = launcherIntent ?: fallbackIntent
-            if (resumeIntent != null) {
-                stashLaunch(token, resumeIntent, existingTaskReplay = launcherIntent == null)
+            val isExistingTask = launcherIntent == null
+            if (resumeIntent != null || (isExistingTask && entry.taskId != null)) {
+                stashLaunch(token, resumeIntent, existingTaskReplay = isExistingTask)
             }
         }.onFailure {
             Logger.warn("failed to stash launcher intent: ${it.message}")

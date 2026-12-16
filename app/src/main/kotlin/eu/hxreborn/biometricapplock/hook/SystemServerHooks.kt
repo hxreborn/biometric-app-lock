@@ -220,7 +220,8 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
 
             val auth = resolveAuthToken(intent, packageName, userId)
             if (auth != null) {
-                if (auth.launch == null) {
+                val canResumeTask = auth.existingTaskReplay && auth.taskId != null
+                if (auth.launch == null && !canResumeTask) {
                     val isResumeSignal =
                         intent?.getBooleanExtra(BiometricAuthActivity.EXTRA_RESUME_SIGNAL, false) ==
                             true ||

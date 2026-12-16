@@ -205,6 +205,8 @@ internal class SystemServerReflection(
 
     val startSystemLockTaskMode: Method? =
         activityTaskManagerServiceClass.optionalMethod("startSystemLockTaskMode", argCount = 1)
+    val startActivityFromRecents: Method? =
+        activityTaskManagerServiceClass.optionalMethod("startActivityFromRecents", argCount = 2)
 
     val rootWindowContainerField: Field =
         activityTaskManagerServiceClass.requiredField("mRootWindowContainer")
