@@ -246,7 +246,7 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
             val staleResumeSignal =
                 packageName == BiometricAuthActivity.MODULE_PACKAGE &&
                     intent?.getBooleanExtra(BiometricAuthActivity.EXTRA_RESUME_SIGNAL, false) ==
-                        true
+                    true
             if (staleResumeSignal) {
                 return@intercept blockLaunch(chain.thisObject, packageName)
             }
