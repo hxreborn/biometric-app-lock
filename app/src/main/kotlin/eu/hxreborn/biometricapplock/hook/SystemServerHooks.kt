@@ -220,7 +220,10 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
 
             val auth = resolveAuthToken(intent, packageName, userId)
             if (auth != null) {
-                val canResumeTask = auth.existingTaskReplay && auth.taskId != null
+                val canResumeTask =
+                    auth.existingTaskReplay &&
+                        auth.taskId != null &&
+                        reflection?.startActivityFromRecents != null
                 if (auth.launch == null && !canResumeTask) {
                     val isResumeSignal =
                         intent?.getBooleanExtra(BiometricAuthActivity.EXTRA_RESUME_SIGNAL, false) ==
@@ -239,6 +242,13 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
                 }
                 resumeOriginalLaunch(auth)
                 return@intercept true
+            }
+            val staleResumeSignal =
+                packageName == BiometricAuthActivity.MODULE_PACKAGE &&
+                    intent?.getBooleanExtra(BiometricAuthActivity.EXTRA_RESUME_SIGNAL, false) ==
+                        true
+            if (staleResumeSignal) {
+                return@intercept blockLaunch(chain.thisObject, packageName)
             }
 
             val result = chain.proceed()
@@ -322,15 +332,13 @@ private fun taskEntryFromTask(
 private fun atmsOf(supervisor: Any): Any? =
     runCatching { reflection?.activityTaskManagerServiceField?.get(supervisor) }.getOrNull()
 
-// falls back to the window hierarchy since ROMs without onActivityLaunched never fill taskCache
+// prefers the live task subject and falls back to taskCache without overwriting policy state
 private fun resolveTaskEntry(
     supervisor: Any,
     taskId: Int,
 ): TaskEntry? {
-    val cached = taskCache[taskId]
-    if (cached != null && cached.intent != null) return cached
-    val atms = atmsOf(supervisor) ?: return cached
-    return resolveTaskEntryFromAtms(atms, taskId) ?: cached
+    val atms = atmsOf(supervisor) ?: return taskCache[taskId]
+    return resolveTaskEntryFromAtms(atms, taskId)
 }
 
 private fun resolveTaskEntryFromAtms(
@@ -338,16 +346,16 @@ private fun resolveTaskEntryFromAtms(
     taskId: Int,
 ): TaskEntry? {
     val cached = taskCache[taskId]
-    if (cached != null && cached.intent != null) return cached
-    return runCatching {
-        val r = reflection ?: return@runCatching null
-        val lookup = r.taskLookup ?: return@runCatching null
-        val anyTaskForId = lookup.anyTaskForId ?: return@runCatching null
-        val matchMode = lookup.matchAttachedOrRecents ?: return@runCatching null
-        val rwc = r.rootWindowContainerField.get(atms) ?: return@runCatching null
-        val task = anyTaskForId.invoke(rwc, taskId, matchMode) ?: return@runCatching null
-        taskEntryFromTask(task, taskId)?.also { taskCache[taskId] = it }
-    }.getOrNull() ?: cached
+    val r = reflection ?: return cached
+    val lookup = r.taskLookup ?: return cached
+    val anyTaskForId = lookup.anyTaskForId ?: return cached
+    val matchMode = lookup.matchAttachedOrRecents ?: return cached
+    val task =
+        runCatching {
+            val rwc = r.rootWindowContainerField.get(atms) ?: return@runCatching null
+            anyTaskForId.invoke(rwc, taskId, matchMode)
+        }.getOrNull() ?: return cached
+    return taskEntryFromTask(task, taskId)
 }
 
 /**
@@ -475,10 +483,15 @@ private fun XposedModule.hookTaskRemoved(classLoader: ClassLoader): Boolean =
                 discardTokensForTask(taskId)
                 clearAuthPostDedupe(taskId)
                 if (!shouldRelockOnTaskRemoved()) return@runCatching
-                // the cache misses tasks that never passed the recents hook, so read the task
-                val entry = cached ?: taskEntryFromTask(task) ?: return@runCatching
-                removeFromUnlocked(setOf("${entry.packageName}:${entry.userId}"))
-                Logger.debug { "task removed relock pkg=${entry.packageName} taskId=$taskId" }
+                // relock both the cached and live task subjects so mixed tasks can't miss a relock
+                val live = taskEntryFromTask(task, taskId)
+                val keys =
+                    listOfNotNull(cached, live)
+                        .map { "${it.packageName}:${it.userId}" }
+                        .toSet()
+                if (keys.isEmpty()) return@runCatching
+                removeFromUnlocked(keys)
+                Logger.debug { "task removed relock keys=$keys taskId=$taskId" }
             }
             result
         }
@@ -611,7 +624,7 @@ private fun gateTopResumedIfLocked(
     val userId = top.userId
     if (!isUnlocked(pkg, userId) && !isActivityExempt(pkg, userId, top.className, null)) {
         Logger.info("gating top resumed on $source pkg=$pkg user=$userId class=${top.className}")
-        val cached = top.taskId?.let { taskCache[it] }
+        val cached = top.taskId?.let { taskCache[it] }?.takeIf { it.packageName == pkg }
         val entry =
             TaskEntry(
                 packageName = pkg,

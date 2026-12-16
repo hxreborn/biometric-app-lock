@@ -40,6 +40,17 @@ internal fun resolveAuthToken(
     val entry = consumeToken(token) ?: return null
     intent.removeExtra(BiometricAuthActivity.EXTRA_AUTH_TOKEN)
     val target = entry.packageName
+    if (entry.existingTaskReplay) {
+        val taskId = entry.taskId
+        val atms = atmsRef
+        if (taskId == null ||
+            atms == null ||
+            !isLiveTaskMatching(atms, taskId, target, entry.userId)
+        ) {
+            Logger.warn("aborted stale task unlock pkg=$target taskId=$taskId")
+            return null
+        }
+    }
     // install/uninstall handlers get the action-keyed grant, not the per-pkg unlock map, so an
     // install auth can't silently authorize an uninstall
     if (isSystemHandler(target)) {
@@ -50,6 +61,30 @@ internal fun resolveAuthToken(
     }
     Logger.info("unlocked pkg=$target user=${entry.userId}")
     return entry
+}
+
+private fun isLiveTaskMatching(
+    atms: Any,
+    taskId: Int,
+    expectedPackage: String,
+    expectedUserId: Int,
+): Boolean {
+    val r = reflection ?: return false
+    val lookup = r.taskLookup
+    val anyTaskForId = lookup?.anyTaskForId
+    val matchMode = lookup?.matchAttachedOrRecents
+    if (lookup == null || anyTaskForId == null || matchMode == null) {
+        val cached = taskCache[taskId] ?: return false
+        return cached.packageName == expectedPackage && cached.userId == expectedUserId
+    }
+    val task =
+        runCatching {
+            val rwc = r.rootWindowContainerField.get(atms) ?: return@runCatching null
+            anyTaskForId.invoke(rwc, taskId, matchMode)
+        }.getOrNull() ?: return false
+    val topPkg = lookup.topActivityOf(task)?.packageName ?: lookup.packageOf(task) ?: return false
+    val userId = runCatching { lookup.userIdField?.getInt(task) }.getOrNull() ?: 0
+    return topPkg == expectedPackage && userId == expectedUserId
 }
 
 private fun replayPendingPin(
@@ -235,15 +270,26 @@ internal fun resumeOriginalLaunch(auth: PendingAuth) {
         }
     val userHandle = reflection.userHandleOf.invoke(null, auth.userId)
     handler.post {
-        if (taskId != null && startFromRecents != null) {
-            val resumed =
-                runCatching {
-                    val rc = startFromRecents.invoke(atms, taskId, null) as? Int ?: -1
-                    rc >= 0
-                }.onFailure {
-                    Logger.warn("task resume failed taskId=$taskId: ${it.message}")
-                }.getOrDefault(false)
-            if (resumed) return@post
+        if (auth.existingTaskReplay) {
+            if (taskId == null ||
+                !isLiveTaskMatching(atms, taskId, auth.packageName, auth.userId)
+            ) {
+                Logger.warn("skipped stale task replay pkg=${auth.packageName} taskId=$taskId")
+                return@post
+            }
+            if (startFromRecents != null) {
+                val resumed =
+                    runCatching {
+                        val rc = startFromRecents.invoke(atms, taskId, null) as? Int ?: -1
+                        rc >= 0
+                    }.onFailure {
+                        Logger.warn("task resume failed taskId=$taskId: ${it.message}")
+                    }.getOrDefault(false)
+                if (resumed) return@post
+                if (!isLiveTaskMatching(atms, taskId, auth.packageName, auth.userId)) {
+                    return@post
+                }
+            }
         }
         if (launch == null) return@post
         regrantUriPermissions(auth, launch)
@@ -373,8 +419,9 @@ internal fun postAuthLaunch(
                     ).invoke(context, userHandle, 0) as Context
             val launcherIntent =
                 userContext.packageManager.getLaunchIntentForPackage(entry.packageName)
+            val isExistingTask = launcherIntent == null
             val fallbackIntent =
-                if (launcherIntent == null) {
+                if (isExistingTask && entry.taskId != null) {
                     entry.intent?.takeIf {
                         (it.component?.packageName ?: it.`package`) == entry.packageName
                     } ?: entry.topActivity?.let {
@@ -384,8 +431,11 @@ internal fun postAuthLaunch(
                     null
                 }
             val resumeIntent = launcherIntent ?: fallbackIntent
-            val isExistingTask = launcherIntent == null
-            if (resumeIntent != null || (isExistingTask && entry.taskId != null)) {
+            val canResumeTaskOnly =
+                isExistingTask &&
+                    entry.taskId != null &&
+                    reflection.startActivityFromRecents != null
+            if (resumeIntent != null || canResumeTaskOnly) {
                 stashLaunch(token, resumeIntent, existingTaskReplay = isExistingTask)
             }
         }.onFailure {
