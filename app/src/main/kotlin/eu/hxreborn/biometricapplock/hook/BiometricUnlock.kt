@@ -82,9 +82,15 @@ private fun isLiveTaskMatching(
             val rwc = r.rootWindowContainerField.get(atms) ?: return@runCatching null
             anyTaskForId.invoke(rwc, taskId, matchMode)
         }.getOrNull() ?: return false
-    val topPkg = lookup.topActivityOf(task)?.packageName ?: lookup.packageOf(task) ?: return false
+    val activities = lookup.activitiesOf(task)
+    if (activities != null) {
+        return activities.any { it.packageName == expectedPackage && it.userId == expectedUserId }
+    }
     val userId = runCatching { lookup.userIdField?.getInt(task) }.getOrNull() ?: 0
-    return topPkg == expectedPackage && userId == expectedUserId
+    if (userId != expectedUserId) return false
+    val topPkg = lookup.topActivityOf(task)?.packageName
+    val rootPkg = lookup.packageOf(task)
+    return topPkg == expectedPackage || rootPkg == expectedPackage
 }
 
 private fun replayPendingPin(
@@ -255,20 +261,17 @@ internal fun resumeOriginalLaunch(auth: PendingAuth) {
     val original = auth.launch
     if (taskId == null && original == null) return
     val launch =
-        original?.let {
-            Intent(it).apply {
-                if (auth.existingTaskReplay) {
-                    removeFlags(
-                        Intent.FLAG_ACTIVITY_CLEAR_TASK or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                            Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
-                    )
-                }
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                // the replay runs as the system uid, so without this documented hint the installer
-                // would stack an unknown-sources warning in front of its dialog
-                if (isSystemHandler(auth.packageName)) {
-                    putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+        if (auth.existingTaskReplay) {
+            null
+        } else {
+            original?.let {
+                Intent(it).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // the replay runs as the system uid, so without this hint the installer
+                    // would stack an unknown-sources warning in front of its dialog
+                    if (isSystemHandler(auth.packageName)) {
+                        putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                    }
                 }
             }
         }
@@ -276,24 +279,19 @@ internal fun resumeOriginalLaunch(auth: PendingAuth) {
     handler.post {
         if (auth.existingTaskReplay) {
             if (taskId == null ||
+                startFromRecents == null ||
                 !isLiveTaskMatching(atms, taskId, auth.packageName, auth.userId)
             ) {
                 Logger.warn("skipped stale task replay pkg=${auth.packageName} taskId=$taskId")
                 return@post
             }
-            if (startFromRecents != null) {
-                val resumed =
-                    runCatching {
-                        val rc = startFromRecents.invoke(atms, taskId, null) as? Int ?: -1
-                        rc >= 0
-                    }.onFailure {
-                        Logger.warn("task resume failed taskId=$taskId: ${it.message}")
-                    }.getOrDefault(false)
-                if (resumed) return@post
-                if (!isLiveTaskMatching(atms, taskId, auth.packageName, auth.userId)) {
-                    return@post
-                }
+            runCatching {
+                val rc = startFromRecents.invoke(atms, taskId, null) as? Int ?: -1
+                if (rc < 0) Logger.warn("task resume returned rc=$rc taskId=$taskId")
+            }.onFailure {
+                Logger.warn("task resume failed taskId=$taskId: ${it.message}")
             }
+            return@post
         }
         if (launch == null) return@post
         regrantUriPermissions(auth, launch)
@@ -423,24 +421,10 @@ internal fun postAuthLaunch(
                     ).invoke(context, userHandle, 0) as Context
             val launcherIntent =
                 userContext.packageManager.getLaunchIntentForPackage(entry.packageName)
-            val isExistingTask = launcherIntent == null
-            val fallbackIntent =
-                if (isExistingTask && entry.taskId != null) {
-                    entry.intent?.takeIf {
-                        (it.component?.packageName ?: it.`package`) == entry.packageName
-                    } ?: entry.topActivity?.let {
-                        Intent().apply { component = ComponentName(entry.packageName, it) }
-                    }
-                } else {
-                    null
-                }
-            val resumeIntent = launcherIntent ?: fallbackIntent
-            val canResumeTaskOnly =
-                isExistingTask &&
-                    entry.taskId != null &&
-                    reflection.startActivityFromRecents != null
-            if (resumeIntent != null || canResumeTaskOnly) {
-                stashLaunch(token, resumeIntent, existingTaskReplay = isExistingTask)
+            if (launcherIntent != null) {
+                stashLaunch(token, launcherIntent, existingTaskReplay = false)
+            } else if (entry.taskId != null && reflection.startActivityFromRecents != null) {
+                stashLaunch(token, null, existingTaskReplay = true)
             }
         }.onFailure {
             Logger.warn("failed to stash launcher intent: ${it.message}")

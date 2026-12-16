@@ -294,20 +294,53 @@ private fun XposedModule.hookActivityLaunched(classLoader: ClassLoader): Boolean
         Logger.info("hooked onActivityLaunched args=${method.parameterCount}")
     }.onFailure { Logger.error("hookActivityLaunched failed: ${it.message}", it) }.isSuccess
 
-// reads the task itself, falling back to locked cached/root task if top activity is unrestricted
+// walks visible activities top-to-bottom so a non-occluding unrestricted/exempt/unlocked top
+// cannot hide a still-locked app underneath, and ignores stale cache entries not in the live task
 private fun taskEntryFromTask(
     task: Any,
     taskId: Int? = null,
 ): TaskEntry? {
     val lookup = reflection?.taskLookup ?: return null
     val cached = taskId?.let { taskCache[it] }
+    val activities = lookup.activitiesOf(task)
+    if (activities != null) {
+        var firstLocked: TaskLookup.TaskActivity? = null
+        for (act in activities) {
+            val isLocked = "${act.packageName}:${act.userId}" in lockedPackages
+            if (isLocked) {
+                if (firstLocked == null) firstLocked = act
+                val needsAuth =
+                    !isUnlocked(act.packageName, act.userId) &&
+                        !isActivityExempt(act.packageName, act.userId, act.className, null)
+                if (needsAuth) {
+                    return TaskEntry(
+                        packageName = act.packageName,
+                        userId = act.userId,
+                        topActivity = act.className,
+                        taskId = taskId,
+                    )
+                }
+            }
+            if (act.occludesParent) break
+        }
+        val chosen = firstLocked ?: return null
+        return TaskEntry(
+            packageName = chosen.packageName,
+            userId = chosen.userId,
+            topActivity = chosen.className,
+            taskId = taskId,
+        )
+    }
     val taskUserId = runCatching { lookup.userIdField?.getInt(task) }.getOrNull() ?: 0
     val topComponent = lookup.topActivityOf(task)
     val topPkg = topComponent?.packageName
-    val topLocked = topPkg != null && "$topPkg:$taskUserId" in lockedPackages
-    val cachedLocked = cached != null && "${cached.packageName}:${cached.userId}" in lockedPackages
     val rootPkg = lookup.packageOf(task)
+    val topLocked = topPkg != null && "$topPkg:$taskUserId" in lockedPackages
     val rootLocked = rootPkg != null && "$rootPkg:$taskUserId" in lockedPackages
+    val cachedMatchesLive =
+        cached != null &&
+            (cached.packageName == topPkg || cached.packageName == rootPkg) &&
+            "${cached.packageName}:${cached.userId}" in lockedPackages
     val pkg: String
     val userId: Int
     when {
@@ -316,14 +349,14 @@ private fun taskEntryFromTask(
             userId = if (cached != null && cached.packageName == pkg) cached.userId else taskUserId
         }
 
-        cachedLocked -> {
-            pkg = cached.packageName
-            userId = cached.userId
-        }
-
         rootLocked -> {
             pkg = rootPkg
             userId = taskUserId
+        }
+
+        cachedMatchesLive -> {
+            pkg = cached.packageName
+            userId = cached.userId
         }
 
         else -> {
@@ -332,16 +365,12 @@ private fun taskEntryFromTask(
     }
     val realActivity = lookup.realActivityOf(task)?.takeIf { it.packageName == pkg }
     val cachedForPkg = cached?.takeIf { it.packageName == pkg }
-    val taskIntent =
-        lookup.intentOf(task)?.takeIf { (it.component?.packageName ?: it.`package`) == pkg }
     val topForPkg = topComponent?.takeIf { it.packageName == pkg }
-    val fallbackIntent = topForPkg?.let { Intent().apply { component = it } }
     return TaskEntry(
         packageName = pkg,
         userId = userId,
         topActivity =
             topForPkg?.className ?: cachedForPkg?.topActivity ?: realActivity?.className,
-        intent = taskIntent ?: cachedForPkg?.intent ?: fallbackIntent,
         taskId = taskId ?: cachedForPkg?.taskId,
     )
 }
@@ -500,12 +529,22 @@ private fun XposedModule.hookTaskRemoved(classLoader: ClassLoader): Boolean =
                 discardTokensForTask(taskId)
                 clearAuthPostDedupe(taskId)
                 if (!shouldRelockOnTaskRemoved()) return@runCatching
-                // relock both the cached and live task subjects so mixed tasks can't miss a relock
-                val live = taskEntryFromTask(task, taskId)
-                val keys =
-                    listOfNotNull(cached, live)
-                        .map { "${it.packageName}:${it.userId}" }
-                        .toSet()
+                // collect all affected lock subjects independently of single-prompt selection
+                val keys = mutableSetOf<String>()
+                cached?.let { keys.add("${it.packageName}:${it.userId}") }
+                reflection?.taskLookup?.let { lookup ->
+                    val taskUserId =
+                        runCatching { lookup.userIdField?.getInt(task) }.getOrNull() ?: 0
+                    lookup.activitiesOf(task)?.forEach {
+                        keys.add("${it.packageName}:${it.userId}")
+                    }
+                    lookup.topActivityOf(task)?.packageName?.let {
+                        keys.add("$it:$taskUserId")
+                    }
+                    lookup.packageOf(task)?.let {
+                        keys.add("$it:$taskUserId")
+                    }
+                }
                 if (keys.isEmpty()) return@runCatching
                 removeFromUnlocked(keys)
                 Logger.debug { "task removed relock keys=$keys taskId=$taskId" }

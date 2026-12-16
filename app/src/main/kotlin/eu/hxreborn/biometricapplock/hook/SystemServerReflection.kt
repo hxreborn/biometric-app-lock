@@ -7,6 +7,7 @@ import eu.hxreborn.biometricapplock.util.Logger
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.function.Consumer
 
 @Volatile
 internal var reflection: SystemServerReflection? = null
@@ -362,10 +363,58 @@ internal class TaskLookup(
             }
         }
 
+    data class TaskActivity(
+        val packageName: String,
+        val className: String,
+        val userId: Int,
+        val occludesParent: Boolean,
+    )
+
+    private val forAllActivitiesMethod: Method? =
+        taskClass.findMethodInHierarchy(listOf("forAllActivities")) {
+            it.parameterCount == 1 && it.parameterTypes[0] == Consumer::class.java
+        }
+    private val activityRecordClass: Class<*>? =
+        runCatching { cl.loadClass("com.android.server.wm.ActivityRecord") }.getOrNull()
     private val activityRecordComponentField: Field? =
-        runCatching {
-            cl.loadClass("com.android.server.wm.ActivityRecord").optionalField("mActivityComponent")
-        }.getOrNull()
+        activityRecordClass?.optionalField("mActivityComponent")
+    private val activityRecordUserIdField: Field? =
+        activityRecordClass?.optionalField("mUserId")
+    private val activityRecordFinishingField: Field? =
+        activityRecordClass?.optionalField("mFinishing")
+            ?: activityRecordClass?.optionalField("finishing")
+    private val activityRecordOccludesParent: Method? =
+        activityRecordClass?.findMethodInHierarchy(listOf("occludesParent")) {
+            it.parameterCount == 0
+        }
+
+    fun activitiesOf(task: Any): List<TaskActivity>? {
+        val method = forAllActivitiesMethod ?: return null
+        val taskUserId = runCatching { userIdField?.getInt(task) }.getOrNull() ?: 0
+        val list = mutableListOf<TaskActivity>()
+        val ok =
+            runCatching {
+                val consumer =
+                    Consumer<Any> { record ->
+                        val finishing =
+                            runCatching { activityRecordFinishingField?.getBoolean(record) }
+                                .getOrNull() == true
+                        if (finishing) return@Consumer
+                        val comp =
+                            activityRecordComponentField?.get(record) as? ComponentName
+                                ?: return@Consumer
+                        val uid =
+                            runCatching { activityRecordUserIdField?.getInt(record) }.getOrNull()
+                                ?: taskUserId
+                        val occludes =
+                            runCatching { activityRecordOccludesParent?.invoke(record) as? Boolean }
+                                .getOrNull() ?: true
+                        list.add(TaskActivity(comp.packageName, comp.className, uid, occludes))
+                    }
+                method.invoke(task, consumer)
+            }.isSuccess
+        return if (ok) list else null
+    }
 
     fun topActivityOf(task: Any): ComponentName? {
         val record =
