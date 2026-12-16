@@ -225,13 +225,6 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
                         auth.taskId != null &&
                         reflection?.startActivityFromRecents != null
                 if (auth.launch == null && !canResumeTask) {
-                    val isResumeSignal =
-                        intent?.getBooleanExtra(BiometricAuthActivity.EXTRA_RESUME_SIGNAL, false) ==
-                            true ||
-                            packageName == BiometricAuthActivity.MODULE_PACKAGE
-                    if (isResumeSignal) {
-                        return@intercept blockLaunch(chain.thisObject, auth.packageName)
-                    }
                     return@intercept chain.proceed()
                 }
                 Logger.debug { "resume original pkg=${auth.packageName} user=${auth.userId}" }
@@ -249,7 +242,7 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
                     intent?.getBooleanExtra(BiometricAuthActivity.EXTRA_RESUME_SIGNAL, false) ==
                     true
             if (staleResumeSignal) {
-                return@intercept blockLaunch(chain.thisObject, packageName)
+                return@intercept blockLaunch(chain.thisObject, packageName, userId)
             }
 
             val result = chain.proceed()
@@ -305,13 +298,14 @@ private fun taskEntryFromTask(
     val activities = lookup.activitiesOf(task)
     if (activities != null) {
         var firstLocked: TaskLookup.TaskActivity? = null
+        var firstNonExemptLocked: TaskLookup.TaskActivity? = null
         for (act in activities) {
             val isLocked = "${act.packageName}:${act.userId}" in lockedPackages
             if (isLocked) {
                 if (firstLocked == null) firstLocked = act
-                val needsAuth =
-                    !isUnlocked(act.packageName, act.userId) &&
-                        !isActivityExempt(act.packageName, act.userId, act.className, null)
+                val exempt = isActivityExempt(act.packageName, act.userId, act.className, null)
+                if (!exempt && firstNonExemptLocked == null) firstNonExemptLocked = act
+                val needsAuth = !isUnlocked(act.packageName, act.userId) && !exempt
                 if (needsAuth) {
                     return TaskEntry(
                         packageName = act.packageName,
@@ -323,7 +317,7 @@ private fun taskEntryFromTask(
             }
             if (act.occludesParent) break
         }
-        val chosen = firstLocked ?: return null
+        val chosen = firstNonExemptLocked ?: firstLocked ?: return null
         return TaskEntry(
             packageName = chosen.packageName,
             userId = chosen.userId,
@@ -420,11 +414,12 @@ private fun XposedModule.hookRecentsLaunch(classLoader: ClassLoader): Boolean =
         hook(method).intercept { chain ->
             val taskId = chain.args[2] as? Int
             // don't touch unknown tasks since a null keep key wipes the resumed app's unlock
-            val entry =
+            val initialEntry =
                 taskId?.let { resolveTaskEntry(chain.thisObject, it) }
                     ?: return@intercept chain.proceed()
 
-            relockOtherPackages(entry.packageName, entry.userId)
+            relockOtherPackages(initialEntry.packageName, initialEntry.userId)
+            val entry = resolveTaskEntry(chain.thisObject, taskId) ?: initialEntry
 
             if (isActivityExempt(entry.packageName, entry.userId, entry.topActivity, null)) {
                 Logger.debug {

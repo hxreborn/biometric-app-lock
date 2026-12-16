@@ -176,7 +176,8 @@ private class PendingPin(
     val requestedAt: Long,
 )
 
-@Volatile
+private val pendingPinLock = Any()
+
 private var pendingPin: PendingPin? = null
 
 internal fun stashPendingPin(
@@ -184,25 +185,32 @@ internal fun stashPendingPin(
     userId: Int,
     taskId: Int,
 ) {
-    pendingPin = PendingPin(packageKey(pkg, userId), taskId, SystemClock.elapsedRealtime())
+    synchronized(pendingPinLock) {
+        pendingPin = PendingPin(packageKey(pkg, userId), taskId, SystemClock.elapsedRealtime())
+    }
 }
 
 internal fun clearPendingPinForTask(taskId: Int) {
-    if (pendingPin?.taskId == taskId) pendingPin = null
+    synchronized(pendingPinLock) {
+        if (pendingPin?.taskId == taskId) pendingPin = null
+    }
 }
 
 internal fun consumePendingPin(
     pkg: String,
     userId: Int,
     taskId: Int? = null,
-): Int? {
-    val pin = pendingPin ?: return null
-    if (pin.key != packageKey(pkg, userId)) return null
-    if (taskId != null && pin.taskId != taskId) return null
-    pendingPin = null
-    if (SystemClock.elapsedRealtime() - pin.requestedAt > PENDING_PIN_TTL_MS) return null
-    return pin.taskId
-}
+): Int? =
+    synchronized(pendingPinLock) {
+        val pin = pendingPin ?: return@synchronized null
+        if (pin.key != packageKey(pkg, userId)) return@synchronized null
+        if (taskId != null && pin.taskId != taskId) return@synchronized null
+        pendingPin = null
+        if (SystemClock.elapsedRealtime() - pin.requestedAt > PENDING_PIN_TTL_MS) {
+            return@synchronized null
+        }
+        pin.taskId
+    }
 
 internal fun clearRuntimeStateForPackage(
     pkg: String,

@@ -156,7 +156,7 @@ internal fun tryRedirect(
         Logger.info("redirected pkg=$packageName comp=$className")
         return true
     }
-    return blockLaunch(interceptor, packageName)
+    return blockLaunch(interceptor, packageName, userId)
 }
 
 /**
@@ -230,8 +230,9 @@ internal fun redirectToHome(
 internal fun blockLaunch(
     interceptor: Any,
     packageName: String,
+    userId: Int? = null,
 ): Boolean {
-    val blocked = redirectToHome(interceptor)
+    val blocked = redirectToHome(interceptor, userId)
     if (blocked) {
         Logger.warn("blocked pkg=$packageName, prompt unresolvable, sent home")
     } else {
@@ -429,10 +430,18 @@ internal fun postAuthLaunch(
                     ).invoke(context, userHandle, 0) as Context
             val launcherIntent =
                 userContext.packageManager.getLaunchIntentForPackage(entry.packageName)
-            if (launcherIntent != null) {
-                stashLaunch(token, launcherIntent, existingTaskReplay = false)
-            } else if (entry.taskId != null && reflection.startActivityFromRecents != null) {
-                stashLaunch(token, null, existingTaskReplay = true)
+            when {
+                launcherIntent != null -> {
+                    stashLaunch(token, launcherIntent, existingTaskReplay = false)
+                }
+
+                entry.taskId != null && reflection.startActivityFromRecents != null -> {
+                    stashLaunch(token, null, existingTaskReplay = true)
+                }
+
+                entry.intent != null -> {
+                    stashLaunch(token, entry.intent, existingTaskReplay = false)
+                }
             }
         }.onFailure {
             Logger.warn("failed to stash launcher intent: ${it.message}")

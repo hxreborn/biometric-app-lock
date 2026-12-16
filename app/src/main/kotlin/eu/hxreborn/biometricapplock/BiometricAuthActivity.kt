@@ -40,6 +40,11 @@ open class BiometricAuthActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra(EXTRA_RESUME_SIGNAL, false)) {
+            replied = true
+            finish()
+            return
+        }
         targetPkg = intent.getStringExtra(EXTRA_TARGET_PKG)
         authToken = intent.getStringExtra(EXTRA_AUTH_TOKEN)
         uninstallAuth = intent.getBooleanExtra(EXTRA_UNINSTALL_AUTH, false)
