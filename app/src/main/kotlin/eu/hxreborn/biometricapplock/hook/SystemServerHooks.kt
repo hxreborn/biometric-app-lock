@@ -462,7 +462,7 @@ private fun XposedModule.hookRecentsLaunch(classLoader: ClassLoader): Boolean =
                     }
                 }
             atmsOf(chain.thisObject)?.let { atms ->
-                runCatching { postAuthLaunch(atms, entry) }
+                runCatching { postAuthLaunch(atms, entry, canUpgradeWake = true) }
                     .onFailure { Logger.error("recents auth failed: ${it.message}", it) }
             }
             result

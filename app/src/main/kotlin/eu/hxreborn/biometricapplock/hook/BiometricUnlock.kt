@@ -409,6 +409,7 @@ private fun claimAuthPost(
     entry: TaskEntry,
     allowPinReplay: Boolean,
     canReplayTask: Boolean,
+    canUpgradeWake: Boolean,
 ): AuthPostClaim =
     synchronized(authPostLock) {
         val now = SystemClock.elapsedRealtime()
@@ -416,8 +417,12 @@ private fun claimAuthPost(
             val activeToken = lastAuthPostToken
             val newTaskId = entry.taskId
             val taskChanged = newTaskId != null && newTaskId != lastAuthPostTaskId
-            val upgradedWake = !lastAuthPostAllowPinReplay
-            if (activeToken != null && allowPinReplay && (taskChanged || upgradedWake)) {
+            val upgradedWake = !lastAuthPostAllowPinReplay && canUpgradeWake
+            val allowUpdate =
+                activeToken != null &&
+                    allowPinReplay &&
+                    ((lastAuthPostAllowPinReplay && taskChanged) || upgradedWake)
+            if (allowUpdate) {
                 if (newTaskId != null) lastAuthPostTaskId = newTaskId
                 lastAuthPostAllowPinReplay = true
                 updateTokenTaskId(
@@ -506,6 +511,7 @@ internal fun postAuthLaunch(
     entry: TaskEntry,
     forceOpaque: Boolean = false,
     allowPinReplay: Boolean = true,
+    canUpgradeWake: Boolean = false,
 ) {
     val reflection = reflection ?: return
     val handler = reflection.handlerField.get(activityTaskManagerService) as Handler
@@ -516,6 +522,7 @@ internal fun postAuthLaunch(
             entry,
             allowPinReplay,
             canReplayTask = reflection.startActivityFromRecents != null,
+            canUpgradeWake = canUpgradeWake,
         )
     claim.upgradedWakeToken?.let { upgradedToken ->
         handler.post {
@@ -559,7 +566,23 @@ internal fun postAuthLaunch(
             Logger.warn("failed to stash launcher intent: ${it.message}")
         }
 
-        if (peekToken(token) == null) return@post
+        val currentToken = peekToken(token) ?: return@post
+        if (!currentToken.allowPinReplay) {
+            val top =
+                runCatching {
+                    reflection.findTopResumedActivity(activityTaskManagerService)
+                }.getOrNull()
+            val stillForeground =
+                top != null &&
+                    top.packageName == entry.packageName &&
+                    top.userId == entry.userId &&
+                    (entry.taskId == null || top.taskId == null || top.taskId == entry.taskId)
+            if (!stillForeground || isUnlocked(entry.packageName, entry.userId)) {
+                discardToken(token)
+                clearAuthPostDedupeForToken(token)
+                return@post
+            }
+        }
         runCatching {
             context.startActivity(intent)
         }.onFailure {
