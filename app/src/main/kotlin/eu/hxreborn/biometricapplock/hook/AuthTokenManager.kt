@@ -63,19 +63,24 @@ internal fun stashLaunch(
 
 internal fun updateTokenTaskId(
     token: String,
-    taskId: Int,
+    taskId: Int?,
     enableTaskReplay: Boolean = false,
+    enablePinReplay: Boolean = false,
 ) {
     pending.computeIfPresent(token) { _, current ->
+        val resolvedTaskId = taskId ?: current.taskId
+        val replay =
+            current.existingTaskReplay ||
+                (enableTaskReplay && resolvedTaskId != null && current.launch == null)
         PendingAuth(
             current.issuedAt,
             current.packageName,
             current.userId,
             current.callingUid,
             current.launch,
-            current.existingTaskReplay || (enableTaskReplay && current.launch == null),
-            taskId,
-            current.allowPinReplay,
+            replay,
+            resolvedTaskId,
+            current.allowPinReplay || enablePinReplay,
         )
     }
 }

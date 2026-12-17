@@ -389,9 +389,15 @@ private fun claimAuthPost(
         if (key == lastAuthPostKey && now - lastAuthPostAt < AUTH_POST_DEDUPE_MS) {
             val activeToken = lastAuthPostToken
             val newTaskId = entry.taskId
-            if (activeToken != null && newTaskId != null && newTaskId != lastAuthPostTaskId) {
-                lastAuthPostTaskId = newTaskId
-                updateTokenTaskId(activeToken, newTaskId, enableTaskReplay = canReplayTask)
+            val taskChanged = newTaskId != null && newTaskId != lastAuthPostTaskId
+            if (activeToken != null && (taskChanged || allowPinReplay)) {
+                if (newTaskId != null) lastAuthPostTaskId = newTaskId
+                updateTokenTaskId(
+                    activeToken,
+                    newTaskId,
+                    enableTaskReplay = canReplayTask,
+                    enablePinReplay = allowPinReplay,
+                )
             }
             return@synchronized null
         }
@@ -467,18 +473,10 @@ internal fun postAuthLaunch(
                     ).invoke(context, userHandle, 0) as Context
             val launcherIntent =
                 userContext.packageManager.getLaunchIntentForPackage(entry.packageName)
-            when {
-                launcherIntent != null -> {
-                    stashLaunch(token, launcherIntent, existingTaskReplay = false)
-                }
-
-                entry.taskId != null && reflection.startActivityFromRecents != null -> {
-                    stashLaunch(token, null, existingTaskReplay = true)
-                }
-
-                entry.intent != null -> {
-                    stashLaunch(token, entry.intent, existingTaskReplay = false)
-                }
+            if (launcherIntent != null) {
+                stashLaunch(token, launcherIntent, existingTaskReplay = false)
+            } else if (entry.taskId != null && reflection.startActivityFromRecents != null) {
+                stashLaunch(token, null, existingTaskReplay = true)
             }
         }.onFailure {
             Logger.warn("failed to stash launcher intent: ${it.message}")

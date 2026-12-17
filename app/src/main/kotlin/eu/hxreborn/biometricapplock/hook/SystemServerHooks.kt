@@ -513,10 +513,22 @@ private fun XposedModule.hookTaskRemoved(classLoader: ClassLoader): Boolean =
         hook(method).intercept { chain ->
             val task = chain.args.getOrNull(0)
             val taskId = task?.let { runCatching { taskIdField.getInt(it) }.getOrNull() }
-            // resolve the task's lock subject before cleanUpRemovedTask finishes activities
-            val preRemovalEntry =
+            // resolve the task's lock subject before cleanUpRemovedTask finishes activities,
+            // falling back to the task's root package when it has no live activities
+            val preRemovalKey =
                 if (task != null && taskId != null) {
-                    runCatching { taskEntryFromTask(task, taskId) }.getOrNull()
+                    runCatching {
+                        val entry = taskEntryFromTask(task, taskId)
+                        if (entry != null) {
+                            "${entry.packageName}:${entry.userId}"
+                        } else {
+                            val lookup = reflection?.taskLookup
+                            val rootPkg = lookup?.packageOf(task)
+                            val taskUserId =
+                                runCatching { lookup?.userIdField?.getInt(task) }.getOrNull() ?: 0
+                            rootPkg?.let { "$it:$taskUserId" }?.takeIf { it in lockedPackages }
+                        }
+                    }.getOrNull()
                 } else {
                     null
                 }
@@ -532,7 +544,7 @@ private fun XposedModule.hookTaskRemoved(classLoader: ClassLoader): Boolean =
                 if (!shouldRelockOnTaskRemoved()) return@runCatching
                 val keys =
                     buildSet {
-                        preRemovalEntry?.let { add("${it.packageName}:${it.userId}") }
+                        preRemovalKey?.let { add(it) }
                         cached?.let { add("${it.packageName}:${it.userId}") }
                     }
                 if (keys.isEmpty()) return@runCatching
