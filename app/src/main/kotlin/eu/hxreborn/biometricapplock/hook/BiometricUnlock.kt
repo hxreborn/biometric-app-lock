@@ -87,8 +87,10 @@ private fun isLiveTaskMatching(
     }
     val task = lookupResult.getOrNull() ?: return false
     val activities = lookup.activitiesOf(task)
-    if (activities != null) {
-        return activities.any { it.packageName == expectedPackage && it.userId == expectedUserId }
+    if (activities != null &&
+        activities.any { it.packageName == expectedPackage && it.userId == expectedUserId }
+    ) {
+        return true
     }
     val userId = runCatching { lookup.userIdField?.getInt(task) }.getOrNull() ?: 0
     if (userId != expectedUserId) return false
@@ -445,9 +447,16 @@ private fun claimAuthPost(
         AuthPostClaim(newToken = token)
     }
 
-internal fun clearAuthPostDedupe(taskId: Int) {
+internal fun clearAuthPostDedupe(
+    taskId: Int,
+    removedKeys: Set<String> = emptySet(),
+) {
     synchronized(authPostLock) {
-        if (lastAuthPostTaskId == taskId) {
+        val unboundWakeMatch =
+            !lastAuthPostAllowPinReplay &&
+                lastAuthPostTaskId == null &&
+                lastAuthPostKey in removedKeys
+        if (lastAuthPostTaskId == taskId || unboundWakeMatch) {
             lastAuthPostKey = null
             lastAuthPostTaskId = null
             lastAuthPostToken = null
@@ -550,6 +559,7 @@ internal fun postAuthLaunch(
             Logger.warn("failed to stash launcher intent: ${it.message}")
         }
 
+        if (peekToken(token) == null) return@post
         runCatching {
             context.startActivity(intent)
         }.onFailure {

@@ -550,9 +550,10 @@ private fun XposedModule.hookTaskRemoved(classLoader: ClassLoader): Boolean =
                         preRemovalKey?.let { add(it) }
                         cached?.let { add("${it.packageName}:${it.userId}") }
                     }
-                discardTokensForTask(taskId, keys)
+                val relockKeys = if (shouldRelockOnTaskRemoved()) keys else emptySet()
+                discardTokensForTask(taskId, relockKeys)
                 clearPendingPinForTask(taskId)
-                clearAuthPostDedupe(taskId)
+                clearAuthPostDedupe(taskId, relockKeys)
                 if (!shouldRelockOnTaskRemoved()) return@runCatching
                 if (keys.isEmpty()) return@runCatching
                 removeFromUnlocked(keys)
