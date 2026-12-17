@@ -237,13 +237,6 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
                 resumeOriginalLaunch(auth)
                 return@intercept redirected
             }
-            val staleResumeSignal =
-                packageName == BiometricAuthActivity.MODULE_PACKAGE &&
-                    intent?.getBooleanExtra(BiometricAuthActivity.EXTRA_RESUME_SIGNAL, false) ==
-                    true
-            if (staleResumeSignal) {
-                return@intercept blockLaunch(chain.thisObject, packageName, userId)
-            }
 
             val result = chain.proceed()
             if (result == true) return@intercept true
@@ -395,7 +388,11 @@ private fun resolveTaskEntryFromAtms(
     val lookupResult = runCatching { anyTaskForId.invoke(rwc, taskId, matchMode) }
     if (lookupResult.isFailure) return cached
     val task = lookupResult.getOrNull() ?: return null
-    return taskEntryFromTask(task, taskId)
+    val resolved = taskEntryFromTask(task, taskId)
+    if (resolved != null) {
+        taskCache.putIfAbsent(taskId, resolved)
+    }
+    return resolved
 }
 
 /**

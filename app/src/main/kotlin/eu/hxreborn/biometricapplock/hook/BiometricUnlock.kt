@@ -382,9 +382,7 @@ private fun claimAuthPost(
     taskId: Int? = null,
 ): Boolean {
     val now = SystemClock.elapsedRealtime()
-    val sameTask =
-        taskId == null || lastAuthPostTaskId == null || taskId == lastAuthPostTaskId
-    if (key == lastAuthPostKey && sameTask && now - lastAuthPostAt < AUTH_POST_DEDUPE_MS) {
+    if (key == lastAuthPostKey && now - lastAuthPostAt < AUTH_POST_DEDUPE_MS) {
         return false
     }
     lastAuthPostKey = key
