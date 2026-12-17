@@ -390,11 +390,11 @@ private fun resolveTaskEntryFromAtms(
     val lookup = r.taskLookup ?: return cached
     val anyTaskForId = lookup.anyTaskForId ?: return cached
     val matchMode = lookup.matchAttachedOrRecents ?: return cached
-    val task =
-        runCatching {
-            val rwc = r.rootWindowContainerField.get(atms) ?: return@runCatching null
-            anyTaskForId.invoke(rwc, taskId, matchMode)
-        }.getOrNull() ?: return cached
+    val rwc =
+        runCatching { r.rootWindowContainerField.get(atms) }.getOrNull() ?: return cached
+    val lookupResult = runCatching { anyTaskForId.invoke(rwc, taskId, matchMode) }
+    if (lookupResult.isFailure) return cached
+    val task = lookupResult.getOrNull() ?: return null
     return taskEntryFromTask(task, taskId)
 }
 
@@ -694,6 +694,7 @@ private fun gateTopResumedIfLocked(
             activityTaskManagerService,
             entry,
             forceOpaque = true,
+            allowPinReplay = false,
         )
     }
 }

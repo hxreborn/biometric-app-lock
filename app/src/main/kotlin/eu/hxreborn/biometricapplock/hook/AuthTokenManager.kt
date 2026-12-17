@@ -15,6 +15,7 @@ internal class PendingAuth(
     val launch: Intent?,
     val existingTaskReplay: Boolean = false,
     val taskId: Int? = null,
+    val allowPinReplay: Boolean = true,
 )
 
 private val pending = ConcurrentHashMap<String, PendingAuth>()
@@ -24,6 +25,7 @@ internal fun createToken(
     userId: Int = 0,
     callingUid: Int = -1,
     taskId: Int? = null,
+    allowPinReplay: Boolean = true,
 ): String {
     removeExpiredTokens()
     val token = UUID.randomUUID().toString()
@@ -35,6 +37,7 @@ internal fun createToken(
             callingUid,
             null,
             taskId = taskId,
+            allowPinReplay = allowPinReplay,
         )
     return token
 }
@@ -53,6 +56,7 @@ internal fun stashLaunch(
             intent?.let { Intent(it) },
             existingTaskReplay,
             current.taskId,
+            current.allowPinReplay,
         )
     }
 }

@@ -57,7 +57,9 @@ internal fun resolveAuthToken(
         grantSystemHandler(entry.launch?.action)
     } else {
         addUnlocked(target, entry.userId)
-        replayPendingPin(target, entry.userId, entry.taskId)
+        if (entry.allowPinReplay) {
+            replayPendingPin(target, entry.userId, entry.taskId)
+        }
     }
     Logger.info("unlocked pkg=$target user=${entry.userId}")
     return entry
@@ -74,14 +76,16 @@ private fun isLiveTaskMatching(
     val anyTaskForId = lookup?.anyTaskForId
     val matchMode = lookup?.matchAttachedOrRecents
     if (lookup == null || anyTaskForId == null || matchMode == null) {
-        val cached = taskCache[taskId] ?: return false
-        return cached.packageName == expectedPackage && cached.userId == expectedUserId
+        return cachedTaskMatches(taskId, expectedPackage, expectedUserId)
     }
-    val task =
-        runCatching {
-            val rwc = r.rootWindowContainerField.get(atms) ?: return@runCatching null
-            anyTaskForId.invoke(rwc, taskId, matchMode)
-        }.getOrNull() ?: return false
+    val rwc =
+        runCatching { r.rootWindowContainerField.get(atms) }.getOrNull()
+            ?: return cachedTaskMatches(taskId, expectedPackage, expectedUserId)
+    val lookupResult = runCatching { anyTaskForId.invoke(rwc, taskId, matchMode) }
+    if (lookupResult.isFailure) {
+        return cachedTaskMatches(taskId, expectedPackage, expectedUserId)
+    }
+    val task = lookupResult.getOrNull() ?: return false
     val activities = lookup.activitiesOf(task)
     if (activities != null) {
         return activities.any { it.packageName == expectedPackage && it.userId == expectedUserId }
@@ -91,6 +95,15 @@ private fun isLiveTaskMatching(
     val topPkg = lookup.topActivityOf(task)?.packageName
     val rootPkg = lookup.packageOf(task)
     return topPkg == expectedPackage || rootPkg == expectedPackage
+}
+
+private fun cachedTaskMatches(
+    taskId: Int,
+    expectedPackage: String,
+    expectedUserId: Int,
+): Boolean {
+    val cached = taskCache[taskId] ?: return false
+    return cached.packageName == expectedPackage && cached.userId == expectedUserId
 }
 
 private fun replayPendingPin(
@@ -398,13 +411,20 @@ internal fun postAuthLaunch(
     activityTaskManagerService: Any,
     entry: TaskEntry,
     forceOpaque: Boolean = false,
+    allowPinReplay: Boolean = true,
 ) {
     if (!claimAuthPost("${entry.packageName}:${entry.userId}", entry.taskId)) return
     val reflection = reflection ?: return
     val handler = reflection.handlerField.get(activityTaskManagerService) as Handler
     val context = reflection.contextField.get(activityTaskManagerService) as Context
 
-    val token = createToken(entry.packageName, entry.userId, taskId = entry.taskId)
+    val token =
+        createToken(
+            entry.packageName,
+            entry.userId,
+            taskId = entry.taskId,
+            allowPinReplay = allowPinReplay,
+        )
     val intent =
         buildAuthIntent(
             entry.packageName,
