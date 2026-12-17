@@ -233,9 +233,14 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
                 ) {
                     return@intercept true
                 }
-                val redirected = redirectToHome(chain.thisObject, userId)
-                resumeOriginalLaunch(auth)
-                return@intercept redirected
+                if (redirectToHome(chain.thisObject, userId)) {
+                    resumeOriginalLaunch(auth)
+                    return@intercept true
+                }
+                if (packageName == BiometricAuthActivity.MODULE_PACKAGE) {
+                    resumeOriginalLaunch(auth)
+                }
+                return@intercept false
             }
 
             val result = chain.proceed()

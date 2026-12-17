@@ -90,7 +90,9 @@ internal fun discardToken(token: String) {
 }
 
 internal fun discardTokensForTask(taskId: Int) {
-    pending.entries.removeIf { it.value.existingTaskReplay && it.value.taskId == taskId }
+    pending.entries.removeIf {
+        it.value.taskId == taskId && (it.value.existingTaskReplay || !it.value.allowPinReplay)
+    }
 }
 
 // removes the token and returns its entry when still valid, else null

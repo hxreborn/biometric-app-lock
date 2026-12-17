@@ -376,6 +376,8 @@ private var lastAuthPostTaskId: Int? = null
 
 private var lastAuthPostToken: String? = null
 
+private var lastAuthPostAllowPinReplay = true
+
 private var lastAuthPostAt = 0L
 
 private fun claimAuthPost(
@@ -390,13 +392,17 @@ private fun claimAuthPost(
             val activeToken = lastAuthPostToken
             val newTaskId = entry.taskId
             val taskChanged = newTaskId != null && newTaskId != lastAuthPostTaskId
-            if (activeToken != null && (taskChanged || allowPinReplay)) {
+            if (activeToken != null &&
+                allowPinReplay &&
+                (taskChanged || !lastAuthPostAllowPinReplay)
+            ) {
                 if (newTaskId != null) lastAuthPostTaskId = newTaskId
+                lastAuthPostAllowPinReplay = true
                 updateTokenTaskId(
                     activeToken,
                     newTaskId,
                     enableTaskReplay = canReplayTask,
-                    enablePinReplay = allowPinReplay,
+                    enablePinReplay = true,
                 )
             }
             return@synchronized null
@@ -411,6 +417,7 @@ private fun claimAuthPost(
         lastAuthPostKey = key
         lastAuthPostTaskId = entry.taskId
         lastAuthPostToken = token
+        lastAuthPostAllowPinReplay = allowPinReplay
         lastAuthPostAt = now
         token
     }
@@ -421,6 +428,7 @@ internal fun clearAuthPostDedupe(taskId: Int) {
             lastAuthPostKey = null
             lastAuthPostTaskId = null
             lastAuthPostToken = null
+            lastAuthPostAllowPinReplay = true
             lastAuthPostAt = 0L
         }
     }
