@@ -89,9 +89,18 @@ internal fun discardToken(token: String) {
     pending.remove(token)
 }
 
-internal fun discardTokensForTask(taskId: Int) {
+internal fun discardTokensForTask(
+    taskId: Int,
+    removedKeys: Set<String> = emptySet(),
+) {
     pending.entries.removeIf {
-        it.value.taskId == taskId && (it.value.existingTaskReplay || !it.value.allowPinReplay)
+        val v = it.value
+        val exactTask = v.taskId == taskId && (v.existingTaskReplay || !v.allowPinReplay)
+        val unboundWake =
+            !v.allowPinReplay &&
+                v.taskId == null &&
+                "${v.packageName}:${v.userId}" in removedKeys
+        exactTask || unboundWake
     }
 }
 

@@ -233,11 +233,10 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
                 ) {
                     return@intercept true
                 }
-                if (redirectToHome(chain.thisObject, userId)) {
+                if (redirectToHome(chain.thisObject, userId) ||
+                    redirectToResumeSignal(chain.thisObject, userId)
+                ) {
                     resumeOriginalLaunch(auth)
-                    return@intercept true
-                }
-                if (resumeInPlace(chain.thisObject, auth)) {
                     return@intercept true
                 }
                 if (packageName == BiometricAuthActivity.MODULE_PACKAGE) {
@@ -546,15 +545,15 @@ private fun XposedModule.hookTaskRemoved(classLoader: ClassLoader): Boolean =
                 if (taskId == null) return@runCatching
                 // always evicts the dead taskId so the cache can't go stale or grow unbounded
                 val cached = taskCache.remove(taskId)
-                discardTokensForTask(taskId)
-                clearPendingPinForTask(taskId)
-                clearAuthPostDedupe(taskId)
-                if (!shouldRelockOnTaskRemoved()) return@runCatching
                 val keys =
                     buildSet {
                         preRemovalKey?.let { add(it) }
                         cached?.let { add("${it.packageName}:${it.userId}") }
                     }
+                discardTokensForTask(taskId, keys)
+                clearPendingPinForTask(taskId)
+                clearAuthPostDedupe(taskId)
+                if (!shouldRelockOnTaskRemoved()) return@runCatching
                 if (keys.isEmpty()) return@runCatching
                 removeFromUnlocked(keys)
                 Logger.debug { "task removed relock keys=$keys taskId=$taskId" }
