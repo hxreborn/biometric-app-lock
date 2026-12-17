@@ -237,6 +237,9 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
                     resumeOriginalLaunch(auth)
                     return@intercept true
                 }
+                if (resumeInPlace(chain.thisObject, auth)) {
+                    return@intercept true
+                }
                 if (packageName == BiometricAuthActivity.MODULE_PACKAGE) {
                     resumeOriginalLaunch(auth)
                 }

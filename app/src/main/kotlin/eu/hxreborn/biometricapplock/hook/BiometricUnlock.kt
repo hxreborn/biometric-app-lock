@@ -316,6 +316,13 @@ internal fun resumeOriginalLaunch(auth: PendingAuth) {
             return@post
         }
         if (launch == null) return@post
+        if (!auth.allowPinReplay &&
+            auth.taskId != null &&
+            !isLiveTaskMatching(atms, auth.taskId, auth.packageName, auth.userId)
+        ) {
+            Logger.warn("skipped wake replay pkg=${auth.packageName} taskId=${auth.taskId}")
+            return@post
+        }
         regrantUriPermissions(auth, launch)
         runCatching {
             reflection.startActivityAsUser.invoke(context, launch, userHandle)
