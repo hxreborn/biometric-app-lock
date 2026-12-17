@@ -461,8 +461,20 @@ private fun XposedModule.hookRecentsLaunch(classLoader: ClassLoader): Boolean =
                         recentsSurfaceKey.remove()
                     }
                 }
+            val recentsEntry =
+                if (entry.taskId == taskId) {
+                    entry
+                } else {
+                    TaskEntry(
+                        entry.packageName,
+                        entry.userId,
+                        entry.topActivity,
+                        entry.intent,
+                        taskId,
+                    )
+                }
             atmsOf(chain.thisObject)?.let { atms ->
-                runCatching { postAuthLaunch(atms, entry, canUpgradeWake = true) }
+                runCatching { postAuthLaunch(atms, recentsEntry, canUpgradeWake = true) }
                     .onFailure { Logger.error("recents auth failed: ${it.message}", it) }
             }
             result

@@ -578,9 +578,24 @@ internal fun postAuthLaunch(
                     top.userId == entry.userId &&
                     (entry.taskId == null || top.taskId == null || top.taskId == entry.taskId)
             if (!stillForeground || isUnlocked(entry.packageName, entry.userId)) {
-                discardToken(token)
-                clearAuthPostDedupeForToken(token)
-                return@post
+                val cancelled =
+                    synchronized(authPostLock) {
+                        val latest = peekToken(token)
+                        if (latest == null || latest.allowPinReplay) {
+                            false
+                        } else {
+                            discardToken(token)
+                            if (lastAuthPostToken == token) {
+                                lastAuthPostKey = null
+                                lastAuthPostTaskId = null
+                                lastAuthPostToken = null
+                                lastAuthPostAllowPinReplay = true
+                                lastAuthPostAt = 0L
+                            }
+                            true
+                        }
+                    }
+                if (cancelled) return@post
             }
         }
         runCatching {
