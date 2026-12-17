@@ -263,8 +263,10 @@ internal fun resumeInPlace(
 ): Boolean {
     val launch = auth.launch ?: return false
     if (auth.callingUid < 0) return false
-    return runCatching { rewriteLaunch(interceptor, launch, auth.userId, auth.callingUid) }
-        .onFailure { Logger.warn("in-place resume failed pkg=${auth.packageName}: ${it.message}") }
+    return runCatching {
+        rewriteLaunch(interceptor, launch, auth.userId, auth.callingUid)
+        regrantUriPermissions(auth, launch)
+    }.onFailure { Logger.warn("in-place resume failed pkg=${auth.packageName}: ${it.message}") }
         .isSuccess
 }
 
@@ -316,13 +318,6 @@ internal fun resumeOriginalLaunch(auth: PendingAuth) {
             return@post
         }
         if (launch == null) return@post
-        if (!auth.allowPinReplay &&
-            auth.taskId != null &&
-            !isLiveTaskMatching(atms, auth.taskId, auth.packageName, auth.userId)
-        ) {
-            Logger.warn("skipped wake replay pkg=${auth.packageName} taskId=${auth.taskId}")
-            return@post
-        }
         regrantUriPermissions(auth, launch)
         runCatching {
             reflection.startActivityAsUser.invoke(context, launch, userHandle)
@@ -486,12 +481,18 @@ internal fun postAuthLaunch(
                         android.os.UserHandle::class.java,
                         Int::class.javaPrimitiveType,
                     ).invoke(context, userHandle, 0) as Context
-            val launcherIntent =
-                userContext.packageManager.getLaunchIntentForPackage(entry.packageName)
-            if (launcherIntent != null) {
-                stashLaunch(token, launcherIntent, existingTaskReplay = false)
-            } else if (entry.taskId != null && reflection.startActivityFromRecents != null) {
-                stashLaunch(token, null, existingTaskReplay = true)
+            if (!allowPinReplay) {
+                if (entry.taskId != null && reflection.startActivityFromRecents != null) {
+                    stashLaunch(token, null, existingTaskReplay = true)
+                }
+            } else {
+                val launcherIntent =
+                    userContext.packageManager.getLaunchIntentForPackage(entry.packageName)
+                if (launcherIntent != null) {
+                    stashLaunch(token, launcherIntent, existingTaskReplay = false)
+                } else if (entry.taskId != null && reflection.startActivityFromRecents != null) {
+                    stashLaunch(token, null, existingTaskReplay = true)
+                }
             }
         }.onFailure {
             Logger.warn("failed to stash launcher intent: ${it.message}")
