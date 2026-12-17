@@ -368,34 +368,55 @@ private fun regrantUriPermissions(
 // short window so a dismissed prompt still re-posts on the next return to the app
 private const val AUTH_POST_DEDUPE_MS = 250L
 
-@Volatile
+private val authPostLock = Any()
+
 private var lastAuthPostKey: String? = null
 
-@Volatile
 private var lastAuthPostTaskId: Int? = null
 
-@Volatile
+private var lastAuthPostToken: String? = null
+
 private var lastAuthPostAt = 0L
 
 private fun claimAuthPost(
     key: String,
-    taskId: Int? = null,
-): Boolean {
-    val now = SystemClock.elapsedRealtime()
-    if (key == lastAuthPostKey && now - lastAuthPostAt < AUTH_POST_DEDUPE_MS) {
-        return false
+    entry: TaskEntry,
+    allowPinReplay: Boolean,
+    canReplayTask: Boolean,
+): String? =
+    synchronized(authPostLock) {
+        val now = SystemClock.elapsedRealtime()
+        if (key == lastAuthPostKey && now - lastAuthPostAt < AUTH_POST_DEDUPE_MS) {
+            val activeToken = lastAuthPostToken
+            val newTaskId = entry.taskId
+            if (activeToken != null && newTaskId != null && newTaskId != lastAuthPostTaskId) {
+                lastAuthPostTaskId = newTaskId
+                updateTokenTaskId(activeToken, newTaskId, enableTaskReplay = canReplayTask)
+            }
+            return@synchronized null
+        }
+        val token =
+            createToken(
+                entry.packageName,
+                entry.userId,
+                taskId = entry.taskId,
+                allowPinReplay = allowPinReplay,
+            )
+        lastAuthPostKey = key
+        lastAuthPostTaskId = entry.taskId
+        lastAuthPostToken = token
+        lastAuthPostAt = now
+        token
     }
-    lastAuthPostKey = key
-    lastAuthPostTaskId = taskId
-    lastAuthPostAt = now
-    return true
-}
 
 internal fun clearAuthPostDedupe(taskId: Int) {
-    if (lastAuthPostTaskId == taskId) {
-        lastAuthPostKey = null
-        lastAuthPostTaskId = null
-        lastAuthPostAt = 0L
+    synchronized(authPostLock) {
+        if (lastAuthPostTaskId == taskId) {
+            lastAuthPostKey = null
+            lastAuthPostTaskId = null
+            lastAuthPostToken = null
+            lastAuthPostAt = 0L
+        }
     }
 }
 
@@ -411,18 +432,16 @@ internal fun postAuthLaunch(
     forceOpaque: Boolean = false,
     allowPinReplay: Boolean = true,
 ) {
-    if (!claimAuthPost("${entry.packageName}:${entry.userId}", entry.taskId)) return
     val reflection = reflection ?: return
     val handler = reflection.handlerField.get(activityTaskManagerService) as Handler
     val context = reflection.contextField.get(activityTaskManagerService) as Context
-
     val token =
-        createToken(
-            entry.packageName,
-            entry.userId,
-            taskId = entry.taskId,
-            allowPinReplay = allowPinReplay,
-        )
+        claimAuthPost(
+            "${entry.packageName}:${entry.userId}",
+            entry,
+            allowPinReplay,
+            canReplayTask = reflection.startActivityFromRecents != null,
+        ) ?: return
     val intent =
         buildAuthIntent(
             entry.packageName,

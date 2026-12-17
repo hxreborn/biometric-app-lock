@@ -61,6 +61,25 @@ internal fun stashLaunch(
     }
 }
 
+internal fun updateTokenTaskId(
+    token: String,
+    taskId: Int,
+    enableTaskReplay: Boolean = false,
+) {
+    pending.computeIfPresent(token) { _, current ->
+        PendingAuth(
+            current.issuedAt,
+            current.packageName,
+            current.userId,
+            current.callingUid,
+            current.launch,
+            current.existingTaskReplay || (enableTaskReplay && current.launch == null),
+            taskId,
+            current.allowPinReplay,
+        )
+    }
+}
+
 internal fun discardToken(token: String) {
     pending.remove(token)
 }
