@@ -225,6 +225,11 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
                         auth.taskId != null &&
                         reflection?.startActivityFromRecents != null
                 if (auth.launch == null && !canResumeTask) {
+                    if (packageName == BiometricAuthActivity.MODULE_PACKAGE &&
+                        redirectToHome(chain.thisObject, userId)
+                    ) {
+                        return@intercept true
+                    }
                     return@intercept chain.proceed()
                 }
                 Logger.debug { "resume original pkg=${auth.packageName} user=${auth.userId}" }
@@ -233,16 +238,8 @@ private fun XposedModule.hookLaunchIntercept(classLoader: ClassLoader): Boolean 
                 ) {
                     return@intercept true
                 }
-                if (redirectToHome(chain.thisObject, userId) ||
-                    redirectToResumeSignal(chain.thisObject, userId)
-                ) {
-                    resumeOriginalLaunch(auth)
-                    return@intercept true
-                }
-                if (packageName == BiometricAuthActivity.MODULE_PACKAGE) {
-                    resumeOriginalLaunch(auth)
-                }
-                return@intercept false
+                resumeOriginalLaunch(auth)
+                return@intercept true
             }
 
             val result = chain.proceed()
@@ -277,7 +274,13 @@ private fun XposedModule.hookActivityLaunched(classLoader: ClassLoader): Boolean
             val userId = reflection?.taskInfoUserIdField?.get(taskInfo) as? Int ?: 0
             val pkgKey = "$packageName:$userId"
             if (pkgKey in lockedPackages) {
-                taskCache[taskInfo.taskId] = TaskEntry(packageName, userId, topActivity.className)
+                taskCache[taskInfo.taskId] =
+                    TaskEntry(
+                        packageName = packageName,
+                        userId = userId,
+                        topActivity = topActivity.className,
+                        taskId = taskInfo.taskId,
+                    )
                 Logger.debug {
                     "launched pkg=$packageName user=$userId taskId=${taskInfo.taskId} top=${topActivity.shortClassName}"
                 }
@@ -674,7 +677,7 @@ private fun XposedModule.hookScreenAwake(classLoader: ClassLoader): Boolean =
 
 // keyguard going away (e.g. user swipes up on lockscreen to unlock)
 private fun XposedModule.hookKeyguardGoingAway(classLoader: ClassLoader): Boolean =
-    runCatching {
+    runHookCatching {
         val method =
             classLoader.findMethod(
                 "com.android.server.wm.ActivityTaskManagerService",

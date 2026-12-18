@@ -320,14 +320,10 @@ internal fun shouldHideNotificationContent(): Boolean = globalHideNotificationCo
 internal fun shouldForceSecure(
     pkg: String,
     userId: Int,
-): Boolean {
-    if (packageKey(pkg, userId) !in lockedPackages) return false
-    // When the app is locked, force secure so recents thumbnails, screen recordings,
-    // and screenshots do not leak private app contents.
-    if (!isUnlocked(pkg, userId)) return true
-    // When unlocked, adhere to user preference / app override for screenshot blocking.
-    return shouldBlockScreenshots(pkg, userId)
-}
+): Boolean =
+    packageKey(pkg, userId) in lockedPackages &&
+        isUnlocked(pkg, userId) &&
+        shouldBlockScreenshots(pkg, userId)
 
 internal fun isActivityExempt(
     pkg: String,
