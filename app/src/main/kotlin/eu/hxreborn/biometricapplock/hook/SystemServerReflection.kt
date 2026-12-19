@@ -7,6 +7,7 @@ import eu.hxreborn.biometricapplock.util.Logger
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.function.Consumer
 
 @Volatile
 internal var reflection: SystemServerReflection? = null
@@ -75,6 +76,23 @@ internal fun Class<*>.optionalMethod(
         .minByOrNull { it.parameterCount }
         ?.let { return it.apply { isAccessible = true } }
     Logger.warn("optional method absent $simpleName.$name")
+    return null
+}
+
+internal fun Class<*>.findMethodInHierarchy(
+    names: List<String>,
+    filter: (Method) -> Boolean = { true },
+): Method? {
+    for (name in names) {
+        var curr: Class<*>? = this
+        while (curr != null && curr != Any::class.java) {
+            val matches = curr.declaredMethods.filter { it.name == name && filter(it) }
+            matches.minByOrNull { it.parameterCount }?.let {
+                return it.apply { isAccessible = true }
+            }
+            curr = curr.superclass
+        }
+    }
     return null
 }
 
@@ -188,6 +206,8 @@ internal class SystemServerReflection(
 
     val startSystemLockTaskMode: Method? =
         activityTaskManagerServiceClass.optionalMethod("startSystemLockTaskMode", argCount = 1)
+    val startActivityFromRecents: Method? =
+        activityTaskManagerServiceClass.optionalMethod("startActivityFromRecents", argCount = 2)
 
     val rootWindowContainerField: Field =
         activityTaskManagerServiceClass.requiredField("mRootWindowContainer")
@@ -204,14 +224,59 @@ internal class SystemServerReflection(
         rootWindowContainerField.type.requiredMethod("refreshSecureSurfaceState")
     }
 
-    fun findTopResumedPackageKey(activityTaskManagerService: Any): String? {
+    private val activityComponentField: Field? by lazy {
+        getTopResumedActivity.returnType.optionalField("mActivityComponent")
+    }
+    private val activityIntentField: Field? by lazy {
+        getTopResumedActivity.returnType.optionalField("intent")
+    }
+    private val activityGetTask: Method? by lazy {
+        getTopResumedActivity.returnType.findMethodInHierarchy(listOf("getTask")) {
+            it.parameterCount == 0
+        }
+    }
+
+    data class TopActivityInfo(
+        val packageName: String,
+        val userId: Int,
+        val className: String?,
+        val intent: Intent? = null,
+        val taskId: Int? = null,
+    )
+
+    fun findTopResumedActivity(activityTaskManagerService: Any): TopActivityInfo? {
         val rootWindowContainer =
             rootWindowContainerField.get(activityTaskManagerService) ?: return null
         val topResumedActivityRecord =
             getTopResumedActivity.invoke(rootWindowContainer) ?: return null
-        val pkg = packageNameField.get(topResumedActivityRecord) as? String ?: return null
+        val component = activityComponentField?.get(topResumedActivityRecord) as? ComponentName
+        val pkg =
+            component?.packageName
+                ?: (packageNameField.get(topResumedActivityRecord) as? String)
+                ?: return null
         val userId = userIdFieldTop.get(topResumedActivityRecord) as? Int ?: 0
-        return "$pkg:$userId"
+        val className = component?.className
+        val task = runCatching { activityGetTask?.invoke(topResumedActivityRecord) }.getOrNull()
+        val taskId = task?.let { taskLookup?.taskIdOf(it) }
+        val activityIntent =
+            runCatching {
+                activityIntentField?.get(topResumedActivityRecord) as? Intent
+            }.getOrNull()?.takeIf { it.matchesPackage(pkg) }
+        val taskIntent =
+            task?.let { taskLookup?.intentOf(it) }?.takeIf { it.matchesPackage(pkg) }
+        val intent =
+            activityIntent
+                ?: taskIntent
+                ?: component?.let { Intent().apply { this.component = it } }
+        return TopActivityInfo(pkg, userId, className, intent, taskId)
+    }
+
+    private fun Intent.matchesPackage(pkg: String): Boolean =
+        (component?.packageName ?: `package`) == pkg
+
+    fun findTopResumedPackageKey(activityTaskManagerService: Any): String? {
+        val info = findTopResumedActivity(activityTaskManagerService) ?: return null
+        return "${info.packageName}:${info.userId}"
     }
 }
 
@@ -227,6 +292,13 @@ internal class TaskLookup(
         runCatching { cl.loadClass("com.android.server.wm.RootWindowContainer") }.getOrNull()
 
     val userIdField: Field? = taskClass.optionalField("mUserId")
+    private val taskIdField: Field? = taskClass.optionalField("mTaskId")
+    private val getTaskIdMethod: Method? =
+        if (taskIdField == null) {
+            taskClass.findMethodInHierarchy(listOf("getTaskId")) { it.parameterCount == 0 }
+        } else {
+            null
+        }
 
     // three independent ways to read the package off a Task, any one surviving is enough
     private val realActivityField: Field? = taskClass.optionalField("realActivity")
@@ -246,6 +318,139 @@ internal class TaskLookup(
         (realActivityField?.get(task) as? ComponentName)?.packageName?.let { return it }
         (intentField?.get(task) as? Intent)?.component?.packageName?.let { return it }
         (getBaseIntent?.invoke(task) as? Intent)?.component?.packageName?.let { return it }
+        return null
+    }
+
+    fun realActivityOf(task: Any): ComponentName? = realActivityField?.get(task) as? ComponentName
+
+    fun taskIdOf(task: Any): Int? {
+        runCatching { taskIdField?.getInt(task) }.getOrNull()?.let { return it }
+        return runCatching { getTaskIdMethod?.invoke(task) as? Int }.getOrNull()
+    }
+
+    private val getTopActivityMethod: Method? =
+        taskClass.findMethodInHierarchy(
+            listOf("getTopNonFinishingActivity", "getTopActivity", "topRunningActivity"),
+        ) { method ->
+            when (method.name) {
+                "getTopNonFinishingActivity" -> {
+                    method.parameterCount == 0 ||
+                        (
+                            method.parameterCount == 1 &&
+                                method.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                        )
+                }
+
+                "getTopActivity" -> {
+                    (
+                        method.parameterCount == 2 &&
+                            method.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
+                            method.parameterTypes[1] == Boolean::class.javaPrimitiveType
+                    ) ||
+                        (
+                            method.parameterCount == 1 &&
+                                method.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                        )
+                }
+
+                "topRunningActivity" -> {
+                    method.parameterCount == 0
+                }
+
+                else -> {
+                    false
+                }
+            }
+        }
+
+    data class TaskActivity(
+        val packageName: String,
+        val className: String,
+        val userId: Int,
+        val occludesParent: Boolean,
+    )
+
+    private val forAllActivitiesMethod: Method? =
+        taskClass.findMethodInHierarchy(listOf("forAllActivities")) {
+            it.parameterCount == 1 && it.parameterTypes[0] == Consumer::class.java
+        }
+    private val activityRecordClass: Class<*>? =
+        runCatching { cl.loadClass("com.android.server.wm.ActivityRecord") }.getOrNull()
+    private val activityRecordComponentField: Field? =
+        activityRecordClass?.optionalField("mActivityComponent")
+    private val activityRecordUserIdField: Field? =
+        activityRecordClass?.optionalField("mUserId")
+    private val activityRecordFinishingField: Field? =
+        activityRecordClass?.optionalField("mFinishing")
+            ?: activityRecordClass?.optionalField("finishing")
+    private val activityRecordOccludesParent: Method? =
+        activityRecordClass?.findMethodInHierarchy(listOf("occludesParent")) {
+            it.parameterCount == 0
+        }
+
+    fun activitiesOf(task: Any): List<TaskActivity>? {
+        val method = forAllActivitiesMethod ?: return null
+        val taskUserId = runCatching { userIdField?.getInt(task) }.getOrNull() ?: 0
+        val list = mutableListOf<TaskActivity>()
+        val ok =
+            runCatching {
+                val consumer =
+                    Consumer<Any> { record ->
+                        val finishing =
+                            runCatching { activityRecordFinishingField?.getBoolean(record) }
+                                .getOrNull() == true
+                        if (finishing) return@Consumer
+                        val comp =
+                            activityRecordComponentField?.get(record) as? ComponentName
+                                ?: return@Consumer
+                        val uid =
+                            runCatching { activityRecordUserIdField?.getInt(record) }.getOrNull()
+                                ?: taskUserId
+                        val occludes =
+                            runCatching { activityRecordOccludesParent?.invoke(record) as? Boolean }
+                                .getOrNull() ?: true
+                        list.add(TaskActivity(comp.packageName, comp.className, uid, occludes))
+                    }
+                method.invoke(task, consumer)
+            }.isSuccess
+        return if (ok) list else null
+    }
+
+    fun topActivityOf(task: Any): ComponentName? {
+        val record =
+            runCatching {
+                val m = getTopActivityMethod ?: return@runCatching null
+                when {
+                    m.parameterCount == 0 -> {
+                        m.invoke(task)
+                    }
+
+                    m.name == "getTopNonFinishingActivity" && m.parameterCount == 1 -> {
+                        m.invoke(task, true)
+                    }
+
+                    m.name == "getTopActivity" && m.parameterCount == 2 -> {
+                        m.invoke(task, false, true)
+                    }
+
+                    m.name == "getTopActivity" && m.parameterCount == 1 -> {
+                        m.invoke(task, false)
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
+            }.getOrNull() ?: return null
+        return activityRecordComponentField?.get(record) as? ComponentName
+    }
+
+    fun intentOf(task: Any): Intent? {
+        (intentField?.get(task) as? Intent)?.let { return it }
+        (getBaseIntent?.invoke(task) as? Intent)?.let { return it }
+        (realActivityField?.get(task) as? ComponentName)?.let {
+            return Intent().apply { component = it }
+        }
         return null
     }
 

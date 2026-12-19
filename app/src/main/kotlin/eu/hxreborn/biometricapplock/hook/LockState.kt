@@ -17,6 +17,8 @@ internal data class TaskEntry(
     val packageName: String,
     val userId: Int,
     val topActivity: String? = null,
+    val intent: Intent? = null,
+    val taskId: Int? = null,
 )
 
 @Volatile
@@ -130,6 +132,7 @@ internal fun addUnlocked(
     val key = packageKey(pkg, userId)
     unlockedMap[key] = SystemClock.elapsedRealtime()
     awaitingForeground += key
+    refreshSecureSurfaces()
 }
 
 // the unlocked app reached the foreground, so the next transition away from it relocks normally
@@ -148,15 +151,19 @@ internal fun refreshUnlock(
 }
 
 internal fun clearUnlocked() {
+    val hadUnlocked = unlockedMap.isNotEmpty()
     unlockedMap.clear()
     awaitingForeground.clear()
+    if (hadUnlocked) refreshSecureSurfaces()
 }
 
 internal fun removeFromUnlocked(keys: Set<String>) {
+    var changed = false
     keys.forEach {
-        unlockedMap.remove(it)
+        if (unlockedMap.remove(it) != null) changed = true
         awaitingForeground.remove(it)
     }
+    if (changed) refreshSecureSurfaces()
 }
 
 internal val taskCache = ConcurrentHashMap<Int, TaskEntry>()
@@ -169,7 +176,8 @@ private class PendingPin(
     val requestedAt: Long,
 )
 
-@Volatile
+private val pendingPinLock = Any()
+
 private var pendingPin: PendingPin? = null
 
 internal fun stashPendingPin(
@@ -177,19 +185,32 @@ internal fun stashPendingPin(
     userId: Int,
     taskId: Int,
 ) {
-    pendingPin = PendingPin(packageKey(pkg, userId), taskId, SystemClock.elapsedRealtime())
+    synchronized(pendingPinLock) {
+        pendingPin = PendingPin(packageKey(pkg, userId), taskId, SystemClock.elapsedRealtime())
+    }
+}
+
+internal fun clearPendingPinForTask(taskId: Int) {
+    synchronized(pendingPinLock) {
+        if (pendingPin?.taskId == taskId) pendingPin = null
+    }
 }
 
 internal fun consumePendingPin(
     pkg: String,
     userId: Int,
-): Int? {
-    val pin = pendingPin ?: return null
-    if (pin.key != packageKey(pkg, userId)) return null
-    pendingPin = null
-    if (SystemClock.elapsedRealtime() - pin.requestedAt > PENDING_PIN_TTL_MS) return null
-    return pin.taskId
-}
+    taskId: Int? = null,
+): Int? =
+    synchronized(pendingPinLock) {
+        val pin = pendingPin ?: return@synchronized null
+        if (pin.key != packageKey(pkg, userId)) return@synchronized null
+        if (taskId != null && pin.taskId != taskId) return@synchronized null
+        pendingPin = null
+        if (SystemClock.elapsedRealtime() - pin.requestedAt > PENDING_PIN_TTL_MS) {
+            return@synchronized null
+        }
+        pin.taskId
+    }
 
 internal fun clearRuntimeStateForPackage(
     pkg: String,
@@ -214,12 +235,16 @@ internal fun relockOtherPackages(
     if (keepPkg == BiometricAuthActivity.MODULE_PACKAGE) return
     val now = SystemClock.elapsedRealtime()
     val keepKey = keepPkg?.let { packageKey(it, userId) }
+    var changed = false
     unlockedMap.entries.removeIf { (key, _) ->
         if (key == keepKey) return@removeIf false
         val pkg = key.substringBeforeLast(':')
         val uid = key.substringAfterLast(':').toIntOrNull() ?: 0
-        shouldRelockOnTransition(pkg, uid, now)
+        val due = shouldRelockOnTransition(pkg, uid, now)
+        if (due) changed = true
+        due
     }
+    if (changed) refreshSecureSurfaces()
 }
 
 // relocks every unlocked package whose delay elapsed and reports how many got dropped
@@ -233,6 +258,7 @@ internal fun relockElapsedUnlocks(): Int {
         if (due) relocked++
         due
     }
+    if (relocked > 0) refreshSecureSurfaces()
     return relocked
 }
 
