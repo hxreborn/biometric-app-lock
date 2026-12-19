@@ -1,6 +1,156 @@
 {
-  "version": "1.12.3",
+  "version": "1.13.0",
   "entries": [
+    {
+      "type": "fix",
+      "title": "reopen iconless apps from recents and hide locked apps after screen unlock",
+      "description": "Apps without a launcher icon, such as the Vector manager, now open after unlocking them from recents, and a locked app left open shows its unlock prompt instead of its content when you unlock the screen.",
+      "version": "1.13.0",
+      "date": "2026-12-19",
+      "url": "https://github.com/hxreborn/biometric-app-lock/pull/81",
+      "scope": "hook",
+      "breaking": false
+    },
+    {
+      "type": "fix",
+      "title": "let hook failures propagate and fail incomplete hot reloads",
+      "description": null,
+      "version": "1.13.0",
+      "date": "2026-12-06",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/0a9533c9872e576041bbb4ece8baa945178e0a22",
+      "scope": "hook",
+      "breaking": false
+    },
+    {
+      "type": "fix",
+      "title": "skip the verb a changelog badge already shows",
+      "description": "Lines under a New or Fixed badge start with what changed.",
+      "version": "1.13.0",
+      "date": "2026-10-21",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/8f1b06e8e664574b11b080ad9c02e1f22501ffda",
+      "scope": "ui",
+      "breaking": false
+    },
+    {
+      "type": "fix",
+      "title": "leave dependency bumps out of the in-app changelog",
+      "description": "What's new and the changelog list only changes you notice in the app.",
+      "version": "1.13.0",
+      "date": "2026-10-21",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/cd61b88925b3bf0848baef44a1883f4cc3f2d2c3",
+      "scope": "changelog",
+      "breaking": false
+    },
+    {
+      "type": "feat",
+      "title": "add kind badges and a full changelog button to What's new",
+      "description": "Every change in What's new and the changelog carries a badge for its kind under the area it touches.",
+      "version": "1.13.0",
+      "date": "2026-10-21",
+      "url": "https://github.com/hxreborn/biometric-app-lock/pull/68",
+      "scope": "ui",
+      "breaking": false
+    },
+    {
+      "type": "fix",
+      "title": "keep navigation labels on one line at large font sizes",
+      "description": "All three tabs fit with their full labels at the largest font size.",
+      "version": "1.13.0",
+      "date": "2026-10-20",
+      "url": "https://github.com/hxreborn/biometric-app-lock/pull/67",
+      "scope": "ui",
+      "breaking": false
+    },
+    {
+      "type": "feat",
+      "title": "use connected buttons for theme, biometrics and activity mode",
+      "description": "Each single choice shows as one row of buttons under its setting, with labels on one line at any font size.",
+      "version": "1.13.0",
+      "date": "2026-10-20",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/406e11e80cfa462b96084487a90258cbf88f3612",
+      "scope": "ui",
+      "breaking": false
+    },
+    {
+      "type": "feat",
+      "title": "put updates first in Settings and end it with About",
+      "description": "Settings opens with update options and ends with a single About entry showing the version.",
+      "version": "1.13.0",
+      "date": "2026-10-20",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/a97dcebb0b63725bd4d027883e91db0b3f48d16c",
+      "scope": "ui",
+      "breaking": false
+    },
+    {
+      "type": "feat",
+      "title": "add haptic feedback to toggles, tabs and finished actions",
+      "description": "Switches, tab changes, choices and completed refreshes or update checks now give a short vibration.",
+      "version": "1.13.0",
+      "date": "2026-10-20",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/b889c94a5bb3991c474f30ca9390ede5643d1bb8",
+      "scope": "ui",
+      "breaking": false
+    },
+    {
+      "type": "feat",
+      "title": "move About to its own screen with changelog and licenses",
+      "description": "About now holds the release notes, open source licenses, device details and links to star or support the project.",
+      "version": "1.13.0",
+      "date": "2026-10-20",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/bb583684f93e1d419329dba16f41c73f74a7db78",
+      "scope": "ui",
+      "breaking": false
+    },
+    {
+      "type": "feat",
+      "title": "show on Home whether locked apps can open",
+      "description": "Home now warns when no unlock method is set up and offers a shortcut to choose apps or open security settings.",
+      "version": "1.13.0",
+      "date": "2026-10-20",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/625a5f2588c03cd45f55082d441418844aa010c9",
+      "scope": "ui",
+      "breaking": false
+    },
+    {
+      "type": "feat",
+      "title": "morph and spin the About logo and Home status badge",
+      "description": "The logo cycles through Material shapes while it turns, and shows a still cookie when animations are off.",
+      "version": "1.13.0",
+      "date": "2026-10-20",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/1ca65236a03974b36ab79fb1d29c6ec45b593381",
+      "scope": "ui",
+      "breaking": false
+    },
+    {
+      "type": "fix",
+      "title": "shorten settings copy and remove the force stop hint",
+      "description": "Settings descriptions fit in a line or two and no longer suggest force stopping apps.",
+      "version": "1.13.0",
+      "date": "2026-10-20",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/94ba2a4c0cc7d4a0be7fa7405a8f70ec998d3078",
+      "scope": "ui",
+      "breaking": false
+    },
+    {
+      "type": "feat",
+      "title": "switch screen titles to flexible medium app bars",
+      "description": "Screen titles are smaller and collapse into the bar as you scroll.",
+      "version": "1.13.0",
+      "date": "2026-10-20",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/9f98640838d64d7e799e8e8db8cbda2e13be9461",
+      "scope": "ui",
+      "breaking": false
+    },
+    {
+      "type": "fix",
+      "title": "match the launch window to the app theme",
+      "description": "The app no longer flashes a dark screen when it opens in light mode, and the status bar icons follow the theme picked in Settings.",
+      "version": "1.13.0",
+      "date": "2026-10-20",
+      "url": "https://github.com/hxreborn/biometric-app-lock/commit/06999e00eb1f1a0974ead7f81417be22930a5dbc",
+      "scope": "theme",
+      "breaking": false
+    },
     {
       "type": "fix",
       "title": "keep the personal copy locked when unlocking a work profile app",
@@ -109,16 +259,6 @@
       "date": "2026-09-02",
       "url": "https://github.com/hxreborn/biometric-app-lock/pull/50",
       "scope": null,
-      "breaking": false
-    },
-    {
-      "type": "fix",
-      "title": "re-issue a blocked screen pin once the app is unlocked",
-      "description": "Pinning a locked app from recents now pins it after the unlock prompt is passed, instead of opening the app unpinned.",
-      "version": "1.11.4",
-      "date": "2026-08-30",
-      "url": "https://github.com/hxreborn/biometric-app-lock/commit/5bcfefea4aafc1291ec9a64b2f8c461850517123",
-      "scope": "hook",
       "breaking": false
     }
   ]
